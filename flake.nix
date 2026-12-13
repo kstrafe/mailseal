@@ -9,6 +9,7 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
+      module = import ./nixos/module.nix { inherit rustPkgs; };
       pilot = import ./dovecot/package.nix {
         inherit pkgs;
         rust = rustPkgs.legacyPackages.${system};
@@ -33,6 +34,7 @@
         '';
         accounts = pkgs.lib.genAttrs [ "alice@example.test" "carol@family.test" ] (user: {
           quota = if user == "alice@example.test" then "512K" else "2G";
+          enroll = true;
           recoveryNotice = true;
         });
       };
@@ -90,13 +92,14 @@
           ${pkgs.bash}/bin/bash ${./tests}/run.sh
       '';
     in {
+      nixosModules.default = module;
       packages.${system} = {
         inherit test;
         default = test;
         mailseal-export = standalone.exporter;
         stress = mkTest "stress";
         browser = mkTest "browser";
-        vm = import ./vm.nix { inherit pkgs pilot tools; };
+        vm = import ./vm.nix { inherit pkgs pilot module; };
       };
       apps.${system} = {
         stress = {

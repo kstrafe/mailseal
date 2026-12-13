@@ -1,22 +1,8 @@
-{ pkgs, pilot, tools }:
-let
-  auth = pkgs.runCommand "test-auth-modules" {} ''
-    mkdir "$out"
-    cp -a ${pilot.dovecot}/lib/dovecot/modules/auth/. "$out/"
-    chmod u+w "$out"
-    ln -s ${pilot.binaries}/lib/libauthdb_mailseal.so "$out/"
-  '';
-  conf = pkgs.writeText "test-dovecot.conf" (builtins.replaceStrings
-    [ "@tools@" "/tmp/log" "ssl = no" ]
-    [ "${tools}" "/var/log/mailseal.log" ''
-      ssl = required
-      ssl_server_cert_file = /run/test.crt
-      ssl_server_key_file = /run/test.key
-    '' ]
-    (builtins.readFile ./tests/dovecot.conf));
-in pkgs.testers.runNixOSTest {
+{ pkgs, pilot, module }:
+pkgs.testers.runNixOSTest {
   name = "mailseal-vm";
   nodes.mail = { ... }: {
+    imports = [ module ];
     virtualisation.memorySize = 1536;
     networking.hosts."127.0.0.1" = [ "mail.example.test" ];
     users.groups.pilotmail.gid = 5000;
@@ -42,47 +28,77 @@ in pkgs.testers.runNixOSTest {
       };
     };
     systemd.tmpfiles.rules = [
-      "d /tmp/keys 0700 pilotmail pilotmail -"
-      "d /tmp/vmail 0700 pilotmail pilotmail -"
-      "d /run/mailseal 0700 pilotmail pilotmail -"
+      "d /var/vmail 0700 pilotmail pilotmail -"
       "f /var/log/mailseal.log 0600 root root -"
     ];
-    systemd.sockets.mailseal = {
-      wantedBy = [ "sockets.target" ];
-      socketConfig = { ListenStream = "/tmp/auth.sock"; SocketMode = "0600"; Accept = true; };
+    services.roundcube = {
+      enable = true;
+      hostName = "mail.example.test";
+      extraConfig = "$config['imap_host'] = 'ssl://mail.example.test:993';";
     };
-    systemd.services."mailseal@".serviceConfig = {
-      User = "pilotmail";
-      Group = "pilotmail";
-      ExecStart = "${pilot.worker}/bin/mail-pilot serve";
-      StandardInput = "socket";
-      StandardOutput = "journal";
+    services.nginx.virtualHosts."mail.example.test" = {
+      enableACME = false;
+      sslCertificate = "/run/test.crt";
+      sslCertificateKey = "/run/test.key";
     };
-    systemd.services.test-dovecot = {
-      wantedBy = [ "multi-user.target" ];
-      after = [ "mailseal.socket" ];
-      requires = [ "mailseal.socket" ];
+    systemd.services.nginx.after = [ "dovecot.service" ];
+    services.mailseal = {
+      roundcube = { enable = true; rememberSeconds = 3600; };
+      enable = true;
+      user = "pilotmail";
+      group = "pilotmail";
+      accounts."alice@example.test" = { enroll = true; quota = "512K"; };
+      accounts."bob@example.test" = {};
+    };
+    services.dovecot2 = {
+      enable = true;
+      package = pilot.dovecot;
+      createMailUser = false;
+      settings = {
+        dovecot_config_version = "2.4.4";
+        dovecot_storage_version = "2.3.21.1";
+        log_path = "/var/log/mailseal.log";
+        ssl = "required";
+        ssl_server_cert_file = "/run/test.crt";
+        ssl_server_key_file = "/run/test.key";
+        listen = "127.0.0.1";
+        protocols = { imap = true; pop3 = true; lmtp = true; };
+        mail_plugins.quota = true;
+        "quota user" = { driver = "count"; storage_grace = 0; };
+        "sieve_script default" = { type = "default"; path = "/run/test.sieve"; };
+        "protocol lmtp".mail_plugins.sieve = true;
+        "protocol imap".mail_plugins = { imap_quota = true; imap_sieve = true; };
+        "service lmtp" = {
+          user = "pilotmail";
+          "unix_listener /run/lmtp".mode = "0600";
+        };
+      };
+    };
+    systemd.services.dovecot = {
       preStart = ''
         mkdir -p /run/dovecot2
         echo 'alice@example.test:{PLAIN}synthetic-test-password::::::' >/run/dovecot2/passwd
-        echo 'keep;' >/tmp/test.sieve
+        echo 'bob@example.test:{PLAIN}synthetic-test-password::::::' >>/run/dovecot2/passwd
+        echo 'keep;' >/run/test.sieve
         if ! test -s /run/test.crt; then
           ${pkgs.openssl}/bin/openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
             -nodes -days 1 -subj /CN=mail.example.test -addext subjectAltName=DNS:mail.example.test \
             -keyout /run/test.key -out /run/test.crt
+          chgrp nginx /run/test.key
+          chmod 0640 /run/test.key
         fi
       '';
-      serviceConfig = {
-        ExecStart = "${pilot.dovecot}/bin/dovecot -F -c ${conf}";
-        BindReadOnlyPaths = [ "${auth}:${pilot.dovecot}/lib/dovecot/modules/auth" ];
-      };
     };
   };
   testScript = ''
     from datetime import timedelta
     limit = timedelta(seconds=15)
     mail.wait_for_unit("multi-user.target")
-    mail.wait_for_unit("test-dovecot.service")
+    mail.wait_for_unit("dovecot.service")
+    mail.wait_for_unit("nginx.service", timeout=limit)
+    mail.wait_for_unit("phpfpm-roundcube.service", timeout=limit)
+    mail.succeed("curl -fsS --cacert /run/test.crt https://mail.example.test/ | grep -q _mailseal_remember")
+    mail.succeed("runuser -u roundcube -- psql -d roundcube -c 'SELECT count(*) FROM persistent_login_tokens'")
     mail.wait_for_unit("postfix.service")
     mail.wait_for_unit("fail2ban.service")
     mail.wait_for_open_port(993, timeout=limit)
@@ -92,13 +108,20 @@ in pkgs.testers.runNixOSTest {
     mail.wait_until_succeeds("grep -q canary /var/spool/mail/trapmail/new/*", timeout=limit)
     mail.succeed("sha256sum /var/spool/mail/trapmail/new/* >/tmp/checksum")
     probe = "python3 ${./tests/vm.py} "
-    mail.succeed(probe + "enroll")
+    try:
+        mail.succeed(probe + "enroll")
+    except Exception:
+        print(mail.succeed("tail -30 /var/log/mailseal.log"))
+        raise
     mail.wait_until_succeeds("fail2ban-client get dovecot banip | grep -F 192.0.2.5", timeout=limit)
+    mail.succeed("runuser -u roundcube -- " + probe + "progress")
+    mail.fail("runuser -u trapmail -- test -w /run/mailseal-watch.sock")
+    mail.fail("runuser -u roundcube -- test -w /run/mailseal.sock")
     mail.fail("fail2ban-client get dovecot banip | grep -F 192.0.2.6")
-    mail.succeed("systemctl stop test-dovecot",
-                 "cd /tmp && tar --exclude=mail.plain -cf /root/mail.tar keys vmail && mv keys keys.old && mv vmail vmail.old",
-                 "tar xf /root/mail.tar -C /tmp", "test ! -e /tmp/vmail/example.test/alice/mail.plain",
-                 "systemctl start test-dovecot")
+    mail.succeed("systemctl stop dovecot",
+                 "cd /var && tar --exclude=mail.plain -cf /root/mail.tar lib/mailseal vmail && mv lib/mailseal lib/mailseal.old && mv vmail vmail.old",
+                 "tar xf /root/mail.tar -C /var", "test ! -e /var/vmail/example.test/alice/mail.plain",
+                 "systemctl start dovecot")
     mail.wait_for_open_port(993, timeout=limit)
     mail.succeed(probe + "restore")
     mail.wait_until_succeeds("postqueue -p | grep -q 'Mail queue is empty'", timeout=limit)

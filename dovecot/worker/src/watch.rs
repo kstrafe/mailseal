@@ -51,8 +51,14 @@ pub fn serve(cfg: &Config, conn: &mut UnixStream) -> Result<()> {
     let a = Account::new(cfg, fields.get("user").context("missing user")?)?;
     // Keep the shared lock across verification when the worker is idle.
     // Otherwise a password change can race the read of the wrapped key.
-    let lock = a.lock(true)?;
-    let active = lock.is_none();
+    // The watch service has a read-only mount of state. Only the migration
+    // worker creates the lock, before it issues the first ticket.
+    let lock = File::open(a.record.with_extension("lock"))?;
+    let active = match lock.try_lock_shared() {
+        Ok(()) => false,
+        Err(fs::TryLockError::WouldBlock) => true,
+        Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+    };
     let path = a.ticket_path();
     let file = File::open(path)?;
     ensure!(

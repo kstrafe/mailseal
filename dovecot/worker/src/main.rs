@@ -20,6 +20,8 @@ use zeroize::Zeroizing;
 #[derive(Deserialize)]
 struct Options {
     quota: Option<String>,
+    #[serde(default)]
+    enroll: bool,
     #[serde(default, rename = "recoveryNotice")]
     recovery_notice: bool,
 }
@@ -213,6 +215,9 @@ fn request(cfg: &Config, conn: &mut UnixStream) -> Result<()> {
         }
         if !login {
             return Ok(writeln!(conn, "ok ")?);
+        }
+        if !a.opts.enroll {
+            return Ok(writeln!(conn, "ok {}", &*fields)?);
         }
         let _sessions = a.exclude_sessions()?;
         writeln!(conn, "migrate ")?;

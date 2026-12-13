@@ -1,6 +1,5 @@
-{ pkgs, rust ? pkgs, accounts, root, state, socket, passwd ? "/run/dovecot2/passwd", wrapSeal ? (program: program) }:
+{ pkgs, rust ? pkgs, dovecot ? pkgs.dovecot.override { withLua = true; }, accounts, root, state, socket, passwd ? "/run/dovecot2/passwd", wrapSeal ? (program: program) }:
 let
-  dovecot = pkgs.dovecot.override { withLua = true; };
   python = pkgs.python3.withPackages (p: [ p.cryptography ]);
   seal = pkgs.runCommandCC "maildir-seal" { } ''
     $CC -std=gnu11 -O2 -Wall -I${dovecot}/include/dovecot -DHAVE_CONFIG_H \

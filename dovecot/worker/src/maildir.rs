@@ -8,7 +8,7 @@ use openssl::{rand::rand_bytes, sha::Sha256};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
-    io::{Read, Seek, Write},
+    io::{Seek, Write},
     os::{
         fd::{AsRawFd, FromRawFd},
         unix::{fs::MetadataExt, process::CommandExt},
