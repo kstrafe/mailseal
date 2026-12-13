@@ -10,7 +10,7 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       module = import ./nixos/module.nix { inherit rustPkgs; };
-      pilot = import ./dovecot/package.nix {
+      pilotArgs = {
         inherit pkgs;
         rust = rustPkgs.legacyPackages.${system};
         root = "/tmp/vmail";
@@ -38,6 +38,13 @@
           recoveryNotice = user != "quiet@example.test";
         });
       };
+      # Changing the account set should only regenerate settings and wrappers.
+      pilot = let
+        configured = import ./dovecot/package.nix pilotArgs;
+        empty = import ./dovecot/package.nix (pilotArgs // { accounts = {}; });
+      in assert configured.binaries.drvPath == empty.binaries.drvPath;
+         assert configured.settings.drvPath != empty.settings.drvPath;
+         configured;
       standalone = import ./dovecot/package.nix {
         inherit pkgs;
         rust = rustPkgs.legacyPackages.${system};
@@ -48,7 +55,7 @@
       };
       tools = pkgs.linkFarm "mailserver-test-tools" {
         inherit (standalone) exporter;
-        inherit (pilot) worker reference binaries dovecot;
+        inherit (pilot) worker reference binaries dovecot settings;
         modules = pkgs.symlinkJoin {
           name = "test-plugins";
           paths = [

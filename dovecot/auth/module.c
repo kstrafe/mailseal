@@ -39,6 +39,7 @@ static void verify(struct auth_request *r, const char *password, verify_plain_ca
                                check_hash, prefetch);
     cb(result == 1 ? PASSDB_RESULT_OK :
        result == 0 ? PASSDB_RESULT_PASSWORD_MISMATCH :
+       result == -2 ? PASSDB_RESULT_USER_UNKNOWN :
        PASSDB_RESULT_INTERNAL_FAILURE, r);
 }
 

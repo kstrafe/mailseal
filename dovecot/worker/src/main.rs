@@ -65,7 +65,12 @@ fn save(path: &Path, value: &impl Serialize) -> Result<()> {
 
 impl<'a> Account<'a> {
     fn new(cfg: &'a Config, user: &'a str) -> Result<Self> {
-        let opts = cfg.accounts.get(user).context("unknown account")?;
+        Self::find(cfg, user)?.context("unknown account")
+    }
+
+    // Only an explicit miss in a successfully loaded configuration may
+    // fall through to another Dovecot userdb. An orphaned seal must not.
+    fn find(cfg: &'a Config, user: &'a str) -> Result<Option<Self>> {
         let (name, domain) = user.split_once('@').context("invalid address")?;
         for part in [name, domain] {
             ensure!(
@@ -77,14 +82,25 @@ impl<'a> Account<'a> {
                 "invalid address"
             );
         }
-        Ok(Self {
+        let home = cfg.root.join(domain).join(name);
+        let record = cfg.state.join(format!("{user}.json"));
+        let Some(opts) = cfg.accounts.get(user) else {
+            ensure!(
+                !record.try_exists()?
+                    && !home.join("sealed").try_exists()?
+                    && !home.join("mail.plain").try_exists()?,
+                "missing configuration for enrolled account"
+            );
+            return Ok(None);
+        };
+        Ok(Some(Self {
             user,
             opts,
             cfg,
-            home: cfg.root.join(domain).join(name),
-            record: cfg.state.join(format!("{user}.json")),
+            home,
+            record,
             uid: unsafe { libc::geteuid() },
-        })
+        }))
     }
 
     fn lock(&self, shared: bool) -> Result<Option<File>> {
@@ -162,13 +178,16 @@ fn request(cfg: &Config, conn: &mut UnixStream) -> Result<()> {
         .strip_suffix('\n')
         .context("truncated request")?
         .split(' ');
-    let a = Account::new(cfg, req.next().context("user")?)?;
+    let user = req.next().context("user")?;
     let protocol = req.next().context("protocol")?;
     let hex = req.next().context("password")?;
     ensure!(
         req.next().is_none() && hex.len() % 2 == 0 && hex.is_ascii(),
         "invalid request"
     );
+    let Some(a) = Account::find(cfg, user)? else {
+        return Ok(writeln!(conn, "unknown ")?);
+    };
     let password: Secret = Zeroizing::new(
         (0..hex.len())
             .step_by(2)

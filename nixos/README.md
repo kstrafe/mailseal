@@ -153,6 +153,11 @@ caches maintained by other software are outside the plugin's control.
 
 ## Configuration changes after enrollment
 
+Changing `services.mailseal.accounts` regenerates the worker settings and
+Dovecot routing filters without recompiling the native plugins. A NixOS
+switch can still restart Dovecot. Keep the host's password file and any
+additional passdb exclusions in sync with the selected addresses.
+
 The NixOS pre-switch check looks for existing key records, sealed trees
 and retained originals. It also checks the previous locations recorded
 in `/etc/mailseal/paths`. It refuses switches that would drop an enrolled

@@ -18,6 +18,20 @@ import threading
 import time
 
 worker = os.environ['TOOLS'] + '/worker/bin/mail-pilot'
+binary = os.environ['TOOLS'] + '/binaries/bin/mailseal-worker'
+settings = Path('/run/mailseal-test.json')
+fixture = json.loads((Path(os.environ['TOOLS']) / 'settings').read_bytes())
+
+
+def configure(config):
+    temp = settings.with_suffix('.new')
+    temp.write_text(json.dumps(config))
+    temp.chmod(0o644)
+    temp.replace(settings)
+
+
+configure(fixture)
+
 user = 'alice@example.test'
 other = 'bob@example.test'
 password = 'synthetic-test-password'
@@ -49,7 +63,7 @@ def serve(sock=listener, action="serve"):
     while True:
         conn, _ = sock.accept()
         with conn:
-            child = subprocess.Popen([worker, action], stdin=conn, **identity)
+            child = subprocess.Popen([binary, settings, action], stdin=conn, **identity)
             threading.Thread(target=child.wait, daemon=True).start()
 
 
@@ -184,6 +198,37 @@ with login(user, password) as client:
     print('PASS existing IMAP session blocks migration and remains usable')
 restart('plain')
 
+
+def check_runtime_accounts():
+    # This address was absent at build time and at Dovecot startup.
+    name = 'new-account@family.test'
+    passwd = Path('/run/dovecot2/passwd')
+    original = passwd.read_bytes()
+    check = ['doveadm', '-c', '/tmp/dove.conf', 'user', '-f', 'home', name]
+    assert subprocess.run(check, capture_output=True).returncode != 0
+    config = fixture | {'accounts': fixture['accounts'] | {name: {'enroll': False}}}
+    configure(config)
+    assert subprocess.check_output(check).strip() == b'/tmp/vmail/family.test/new-account'
+    with passwd.open('ab') as f:
+        f.write(f'{name}:{{PLAIN}}{password}::::::\n'.encode())
+    deliver(name)
+    with login(name, password) as client:
+        assert client.select(readonly=True)[1] == [b'1']
+    # A valid password file entry alone must not grant access after removal.
+    configure(fixture)
+    try:
+        with login(name, password):
+            raise AssertionError('Removed account still authenticated')
+    except imaplib.IMAP4.error:
+        pass
+    passwd.write_bytes(original)
+    assert subprocess.run(check, capture_output=True).returncode != 0
+    assert Path('/tmp/vmail/family.test/new-account/mail').is_dir()
+    print('PASS runtime account add, IMAP, LMTP and removal without a reload')
+
+
+check_runtime_accounts()
+
 # The browser process has no read access to the private key directory.
 def webmail():
     subprocess.run([os.environ['TOOLS'] + '/php/bin/php',
@@ -280,6 +325,17 @@ with login(user, password) as client:
     assert client.fetch('1', 'RFC822')[1][0][1] == large
     assert client.append('INBOX', None, None, b'Subject: appended\r\n\r\nsecret text\r\n')[0] == 'OK'
 print('PASS migration, folders, UID, flags, contents, lock and failed login', flush=True)
+# An accidentally omitted seal is not a regular unmanaged account.
+configure(fixture | {'accounts': {}})
+assert 'UNAVAILABLE' in denied(password)
+try:
+    deliver(user)
+    raise AssertionError('Orphaned mailbox accepted delivery')
+except smtplib.SMTPRecipientsRefused as e:
+    assert 400 <= e.recipients[user][0] < 500, e.recipients
+configure(fixture)
+assert record.exists() and not (home / 'mail').exists()
+print('PASS missing runtime entry cannot bypass an existing seal')
 # Simulate a crash between publishing the mailbox and removing its journal.
 (home / 'sealed/commit').write_bytes(record.read_bytes())
 record.unlink()

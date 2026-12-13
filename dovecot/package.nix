@@ -10,7 +10,6 @@ let
     buildInputs = [ pkgs.openssl ];
     MAILSEAL_PASSWD = passwd;
     MAILSEAL_SOCKET = socket;
-    MAILSEAL_USERS = builtins.concatStringsSep " " (builtins.attrNames accounts);
     cargoDeps = rust.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
   } ''
     mkdir -p source/dovecot
@@ -54,4 +53,4 @@ let
   worker = pkgs.writeShellScriptBin "mail-pilot" ''
     exec ${binaries}/bin/mailseal-worker ${settings} "$@"
   '';
-in { inherit exporter dovecot worker reference lua seal python binaries; }
+in { inherit exporter dovecot worker reference lua seal python binaries settings; }

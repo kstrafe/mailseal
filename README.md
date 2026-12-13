@@ -23,6 +23,36 @@ through NixOS commit `7bd8548`.
 These experimental components are for local testing. Do not run the upgrade
 script on an existing database. It clears remembered logins and sessions.
 
+## Runtime accounts
+
+The native Dovecot adapter asks the socket-activated worker which addresses
+Mailseal manages. Each worker reads the `accounts` object in its settings JSON
+on startup. Upgrade the adapter and worker together once. Subsequent address
+changes reuse the same binaries. The old `MAILSEAL_USERS` build variable has
+no effect.
+
+For a standalone install, keep the settings file administrator-owned and
+readable by the mail worker. Add the password-file entry and mailbox first,
+then replace the JSON atomically. For example, an entry under `accounts` can
+look like this.
+
+```json
+{
+  "alice@example.test": { "enroll": false, "quota": "2G" }
+}
+```
+
+Keep Dovecot auth caching disabled. A new request sees the new file once
+Dovecot routes that address to Mailseal. If using explicit username filters,
+update them and reload Dovecot too. On NixOS, edit
+[`services.mailseal.accounts`](nixos/README.md) and switch normally.
+
+An unlisted address can continue to another configured user database.
+If the worker cannot read its settings, or finds a key record, sealed
+directory or retained original for an unlisted mailbox, it returns a
+temporary failure. Keep enrolled accounts listed. Removing an entry does
+not delete mail, change passwords or terminate open sessions.
+
 ## Build the 0.1.0 staging packages
 
 ```bash

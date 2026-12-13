@@ -13,6 +13,18 @@ type Field = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char);
 const TEMP: c_int = -1;
 const UNKNOWN: c_int = -2;
 
+fn valid_address(user: &str) -> bool {
+    user.split_once('@').is_some_and(|(name, domain)| {
+        [name, domain].iter().all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_+.-".contains(&c))
+        })
+    })
+}
+
 fn query(user: &str, protocol: &str, password: &[u8]) -> io::Result<Zeroizing<String>> {
     let mut conn =
         UnixStream::connect(option_env!("MAILSEAL_SOCKET").unwrap_or("/run/mailseal.sock"))?;
@@ -45,11 +57,9 @@ pub unsafe extern "C" fn mailseal_auth(
 ) -> c_int {
     std::panic::catch_unwind(|| -> Option<c_int> {
         let user = unsafe { CStr::from_ptr(name) }.to_str().ok()?;
-        if !option_env!("MAILSEAL_USERS")
-            .unwrap_or("")
-            .split_ascii_whitespace()
-            .any(|u| u == user)
-        {
+        // Membership belongs to the worker. Do not let an untrusted address
+        // introduce fields or a second request on the line-based protocol.
+        if !valid_address(user) {
             return Some(UNKNOWN);
         }
         let reply = if pass.is_null() {
@@ -89,6 +99,7 @@ pub unsafe extern "C" fn mailseal_auth(
         };
         let (status, fields) = reply.strip_suffix('\n')?.split_once(' ')?;
         match status {
+            "unknown" if fields.is_empty() => Some(UNKNOWN),
             "bad" => Some(0),
             "ok" => {
                 for field in fields.split_ascii_whitespace() {
