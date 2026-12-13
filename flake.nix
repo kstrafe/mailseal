@@ -1,5 +1,5 @@
 {
-  description = "Local integration tests for Dovecot and Roundcube add-ons";
+  description = "Mailseal mailbox encryption and Roundcube add-ons";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   # Keep Rust updates independent of the Dovecot ABI and Roundcube version.
@@ -96,6 +96,7 @@
       packages.${system} = {
         inherit test;
         default = test;
+        release = import ./release.nix { inherit pkgs; };
         mailseal-export = standalone.exporter;
         scale = mkTest "scale";
         stress = mkTest "stress";

@@ -1,4 +1,4 @@
-# Mailserver add-ons
+# Mailseal for Dovecot and Roundcube
 
 This repository develops mailbox encryption and webmail credential protection
 against upstream Dovecot and Roundcube. It contains no production configuration.
@@ -22,6 +22,24 @@ through NixOS commit `7bd8548`.
 
 These experimental components are for local testing. Do not run the upgrade
 script on an existing database. It clears remembered logins and sessions.
+
+## Build the 0.1.0 staging packages
+
+```bash
+nix build --offline .#release --out-link result-release
+(cd result-release && sha256sum -c SHA256SUMS)
+```
+
+The source archive contains the pinned NixOS module, Rust and C sources,
+both webmail plugins and the synthetic tests. Build the native plugins
+against the host Dovecot using the [module instructions](nixos/README.md).
+The separate Roundcube archive includes the PHP plugins, browser key
+helper, SQL schema and [manual installation guide](roundcube/README.md).
+Keep the helper and schema outside the public web root.
+
+The tested combination is Dovecot 2.4.5 and Roundcube 1.7.5 on x86_64
+Linux. This staging build has not received an independent security audit.
+Keep existing backup and recovery procedures in place.
 
 ## Local test
 
@@ -145,7 +163,7 @@ and temporary mailbox failures. Exit status zero indicates success.
 
 ## Recovery notice prototype
 
-The fixture opts in with `recoveryNotice = true` per account. The worker
+The primary test mailbox opts in with `recoveryNotice = true` per account. The worker
 generates a random recovery secret, wraps the mailbox private key with
 it and verifies that wrapper. The Rust program in `dovecot/notice/`
 renders the email using the secret on stdin. The worker encrypts it from
@@ -216,7 +234,7 @@ a verified migration as a migration event. Wrong passwords and failures
 without a ticket retain their normal failure logs. The server keeps the
 ticket in the web session. Page refreshes do not retry IMAP or renew the
 ticket. Verified copy progress and completion refresh the 30-minute
-window. A new migration, Rust password change or recovery revokes the old
+window. A new migration, Rust password change, recovery or key rotation revokes the old
 ticket. Closing the page leaves migration running. Sign in again after
 completion.
 
