@@ -33,7 +33,7 @@
           exec ${program} "$@"
         '';
         accounts = pkgs.lib.genAttrs [ "alice@example.test" "carol@family.test" ] (user: {
-          quota = if user == "alice@example.test" then "512K" else "2G";
+          quota = if user == "alice@example.test" then "512K" else "3G";
           enroll = true;
           recoveryNotice = true;
         });
@@ -97,11 +97,17 @@
         inherit test;
         default = test;
         mailseal-export = standalone.exporter;
+        scale = mkTest "scale";
         stress = mkTest "stress";
         browser = mkTest "browser";
         vm = import ./vm.nix { inherit pkgs pilot module; };
       };
       apps.${system} = {
+        scale = {
+          type = "app";
+          meta.description = "Migrate and verify a synthetic 2 GiB Maildir in a private 5 GiB tmpfs";
+          program = "${mkTest "scale"}/bin/test-mailserver";
+        };
         stress = {
           type = "app";
           meta.description = "Exercise migration interruption and storage failures on a larger mailbox";

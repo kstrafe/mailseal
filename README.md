@@ -75,6 +75,21 @@ disabled. Only run trusted fixtures. Chromium trusts the temporary
 HTTPS proxy key for this run. PHP and Dovecot use loopback behind it.
 The VM uses its own hosts entry and a separate IMAPS test certificate.
 
+## Multi-gigabyte migration
+
+Run the optional scale test on a host with at least 7 GiB of available
+memory. It creates a private 5 GiB tmpfs to hold both Maildirs.
+
+```bash
+systemd-run --user --scope --quiet -p MemoryMax=6G -p TasksMax=128 \
+  -p CPUQuota=200% nix run --offline .#scale
+```
+
+The test migrates 64 large messages and 1,024 small ones. It checks
+progress, restarts Dovecot and compares every original SHA-256 digest
+with the message retrieved over IMAP. The memory-backed filesystem
+exercises the data volume without measuring production disk latency.
+
 ## What the tests cover
 
 - Alice signs in over IMAP. An incorrect password and SMTP authentication

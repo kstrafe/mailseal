@@ -153,8 +153,11 @@ def recovery_notice(client):
 
 threading.Thread(target=serve, daemon=True).start()
 threading.Thread(target=serve, args=(monitor, "watch"), daemon=True).start()
-if os.environ.get('MAILSEAL_MODE') == 'stress':
-    from stress import exercise
+if os.environ.get('MAILSEAL_MODE') in ('stress', 'scale'):
+    if os.environ['MAILSEAL_MODE'] == 'scale':
+        from scale import exercise
+    else:
+        from stress import exercise
     exercise(worker, identity, password, login, restart, watch)
     raise SystemExit(0)
 
