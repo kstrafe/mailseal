@@ -64,6 +64,8 @@ def exercise(worker, identity, password, login, restart, watch):
             client.settimeout(10)
             client.sendall(f'{user} 1imap {password.encode().hex()}\n'.encode())
             assert client.makefile().readline() == 'migrate \n'
+            # The initial login response guarantees the ticket already exists.
+            assert (Path('/run/mailseal') / user).is_file()
             # Stale staging data from a killed process must first be replaced.
             old = previous
 

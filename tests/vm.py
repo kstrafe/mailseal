@@ -45,7 +45,7 @@ if sys.argv[1] == 'progress':
 
     assert watch(password='wrong') == {}
     ticket = watch(password=password)['ticket']
-    assert watch(ticket=ticket) == {'stage': 'complete'}
+    assert watch(ticket=ticket) == {'stage': 'complete', 'recovery_notice': True}
     sys.exit(0)
 
 if sys.argv[1] == 'enroll':

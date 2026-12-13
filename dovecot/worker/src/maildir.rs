@@ -337,13 +337,7 @@ fn drain() -> Result<()> {
     Ok(())
 }
 
-pub fn migrate(a: &Account, password: &[u8]) -> Result<()> {
-    let backup = File::open(&a.cfg.state)?;
-    backup.try_lock()?;
-    a.revoke_ticket()?;
-    a.progress("preparing", 0, 0)?;
-    let (mut record, key) = Record::generate(a.user, password)?;
-    a.issue(&record)?;
+pub fn migrate(a: &Account, mut record: Record, key: &Key) -> Result<()> {
     drain()?;
     let src = a.home.join("mail");
     let stage = a.home.join(".mail-pilot-staging");
@@ -363,14 +357,14 @@ pub fn migrate(a: &Account, password: &[u8]) -> Result<()> {
     )?;
     if let Some(expected) = &original {
         let mut copied = Counts::default();
-        walk(a, &src, &dest, Some(&key), &mut copied, expected)?;
+        walk(a, &src, &dest, Some(key), &mut copied, expected)?;
         ensure!(&copied == expected, "mailbox changed");
     }
     for name in ["new", "cur", "tmp"] {
         fs::create_dir_all(dest.join(name))?;
     }
     if a.opts.recovery_notice {
-        notice(a, &dest, &mut record, &key)?
+        notice(a, &dest, &mut record, key)?
     }
     a.progress("switching", total, total)?;
     ensure!(

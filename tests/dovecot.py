@@ -201,6 +201,11 @@ for _ in range(100):
     time.sleep(.1)
 assert carol.exists(), 'First Roundcube IMAP login did not enroll Carol'
 webmail()
+from web import check_without_notice
+deliver('quiet@example.test')
+check_without_notice(password)
+with login('quiet@example.test', password) as client:
+    assert client.select(readonly=True)[1] == [b'1']
 smtp(password)
 # Before enrollment the native userdb must also authorize the LMTP worker.
 with smtplib.LMTP("/tmp/lmtp", timeout=10) as client:
@@ -264,7 +269,7 @@ assert record.exists()
 assert watch(user=user,password='wrong') == {}
 assert watch(user=user,ticket='guess') == {}
 ticket = watch(user=user,password=password)['ticket']
-assert watch(user=user,ticket=ticket) == {'stage':'complete'}
+assert watch(user=user,ticket=ticket) == {'stage': 'complete', 'recovery_notice': True}
 assert watch(user='carol@family.test',ticket=ticket) == {}
 print('PASS progress ticket requires password and is scoped to the migrated mailbox')
 with login(user, password) as client:
@@ -289,7 +294,7 @@ manage('resume', password, expected=1)
 assert not record.exists() and (home / 'sealed/commit').exists()
 extra.unlink()
 manage('resume', password)
-assert watch(user=user, ticket=ticket) == {'stage': 'complete'}
+assert watch(user=user, ticket=ticket) == {'stage': 'complete', 'recovery_notice': True}
 os.utime(Path('/run/mailseal') / user, (0, 0))
 assert watch(user=user, ticket=ticket) == {}
 print('PASS progress reports paused and resumed publication and rejects expired tickets')
@@ -356,7 +361,7 @@ password = legacy
 new = 'different-test-password'
 # Simulate a still-fresh progress session when changing credentials.
 os.utime(Path('/run/mailseal') / user)
-assert watch(user=user, ticket=ticket) == {'stage': 'complete'}
+assert watch(user=user, ticket=ticket) == {'stage': 'complete', 'recovery_notice': True}
 manage('passwd', password, new, new)
 assert watch(user=user, ticket=ticket) == {}
 denied(password)

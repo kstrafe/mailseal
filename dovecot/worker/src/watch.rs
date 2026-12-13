@@ -85,8 +85,15 @@ pub fn serve(cfg: &Config, conn: &mut UnixStream) -> Result<()> {
             "denied"
         );
         let result = if !active {
-            let ready = a.load().is_ok_and(|data| data.is_some());
-            serde_json::json!({"stage":if ready{"complete"}else{"paused"}})
+            match a.load() {
+                Ok(Some(record)) => serde_json::json!({
+                    "stage":"complete", "recovery_notice":record.recovery.is_some()
+                }),
+                _ => serde_json::json!({"stage":"paused"}),
+            }
+        } else if snapshot["stage"] == "complete" {
+            // The final lock release makes the published record authoritative.
+            serde_json::json!({"stage":"switching"})
         } else {
             snapshot
         };

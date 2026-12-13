@@ -223,8 +223,17 @@ fn request(cfg: &Config, conn: &mut UnixStream) -> Result<()> {
             return Ok(writeln!(conn, "ok {}", &*fields)?);
         }
         let _sessions = a.exclude_sessions()?;
+        // A second migration or a backup must not disturb existing tickets.
+        let backup = File::open(&cfg.state)?;
+        backup.try_lock()?;
+        a.revoke_ticket()?;
+        a.progress("preparing", 0, 0)?;
+        let (record, key) = Record::generate(a.user, &password)?;
+        a.issue(&record)?;
+        // The login failure can reach Roundcube immediately. Publish the
+        // verifier before replying, even when scrypt runs on a busy host.
         writeln!(conn, "migrate ")?;
-        let result = maildir::migrate(&a, &password);
+        let result = maildir::migrate(&a, record, &key);
         let _ = a.finish();
         if result.is_err() {
             let _ = a.progress("paused", 0, 0);

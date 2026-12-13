@@ -14,7 +14,7 @@ def browser():
     return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
-def submit(password):
+def submit(password, user='carol@family.test'):
     site = 'http://mail.example.test:8080/'
     client = browser()
     with client.open(site, timeout=5) as response:
@@ -23,7 +23,7 @@ def submit(password):
     assert token, "Missing Roundcube login form"
     payload = urllib.parse.urlencode(dict(
         _task='login', _action='login', _token=token[1],
-        _user='carol@family.test', _pass=password,
+        _user=user, _pass=password,
     )).encode()
     with client.open(site + '?_task=login', payload, timeout=15) as response:
         url = response.url
@@ -86,3 +86,17 @@ def check_progress():
             page = response.read()
     assert b'Return to sign in' in page and b'save your recovery key' in page
     print('PASS Roundcube web login, progress redirect, session isolation and completion', flush=True)
+
+
+def check_without_notice(password):
+    client, url, page = submit(password, 'quiet@example.test')
+    assert url.endswith('?_task=login&_action=mailseal')
+    for _ in range(40):
+        if b'Your mailbox is ready' in page:
+            break
+        time.sleep(.25)
+        with client.open(url, timeout=5) as response:
+            page = response.read()
+    assert b'No recovery email was issued' in page
+    assert b'Open the message' not in page and b'http-equiv="refresh"' not in page
+    print('PASS webmail gives accurate instructions with recovery notices off')

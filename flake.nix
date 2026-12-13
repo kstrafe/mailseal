@@ -32,10 +32,10 @@
           fi
           exec ${program} "$@"
         '';
-        accounts = pkgs.lib.genAttrs [ "alice@example.test" "carol@family.test" ] (user: {
+        accounts = pkgs.lib.genAttrs [ "alice@example.test" "carol@family.test" "quiet@example.test" ] (user: {
           quota = if user == "alice@example.test" then "512K" else "3G";
           enroll = true;
-          recoveryNotice = true;
+          recoveryNotice = user != "quiet@example.test";
         });
       };
       standalone = import ./dovecot/package.nix {

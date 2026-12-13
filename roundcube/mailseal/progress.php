@@ -46,8 +46,13 @@ details{padding-top:16px;border-top:1px solid #dae4eb}summary{cursor:pointer;col
 </section>
 <p>Please wait before signing in again. This page checks progress automatically. Incoming mail will wait for delivery.</p>
 <?php elseif ($stage === 'complete'): ?>
-<p>Sign in with your usual password. Open the message from Mailbox Security and save your recovery key outside this mailbox.</p>
+<p>Sign in with your usual password.</p>
+<?php if (($status['recovery_notice'] ?? false) === true): ?>
+<p>Open the message from Mailbox Security and save your recovery key outside this mailbox.</p>
 <section>If you forget your password, you’ll need that key to read your encrypted mail. A password reset alone cannot restore access.</section>
+<?php else: ?>
+<section>No recovery email was issued. Ask your mail administrator about setting up a recovery key before you lose access. A password reset alone cannot restore your mail.</section>
+<?php endif ?>
 <p><a href="./">Return to sign in</a></p>
 <?php else: ?>
 <p>We couldn’t confirm that your mailbox is ready. Please contact your mail administrator before trying to sign in again.</p>
