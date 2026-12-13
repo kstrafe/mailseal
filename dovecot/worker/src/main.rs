@@ -1,6 +1,7 @@
 mod admin;
 mod keys;
 mod maildir;
+mod watch;
 use anyhow::{Context, Result, bail, ensure};
 use keys::{Record, Secret};
 use openssl::base64::encode_block;
@@ -25,6 +26,7 @@ struct Options {
 struct Config {
     root: PathBuf,
     state: PathBuf,
+    runtime: PathBuf,
     seal: PathBuf,
     notice: PathBuf,
     date: PathBuf,
@@ -199,7 +201,9 @@ fn request(cfg: &Config, conn: &mut UnixStream) -> Result<()> {
             return Ok(writeln!(conn, "ok ")?);
         }
         writeln!(conn, "migrate ")?;
-        if maildir::migrate(&a, &password).is_err() {
+        let result = maildir::migrate(&a, &password);
+        let _ = a.finish();
+        if result.is_err() {
             let _ = a.progress("paused", 0, 0);
             eprintln!("Migration paused. Inspect the mailbox before retrying.");
         } else {
@@ -227,12 +231,16 @@ fn main() -> Result<()> {
     ensure!(args.len() >= 3, "missing configuration or command");
     let cfg = serde_json::from_slice(&fs::read(&args[1])?)?;
     match args[2].as_str() {
-        "serve" => {
+        "serve" | "watch" => {
             // The socket unit passes a connected stream on standard input.
             let mut conn = unsafe { UnixStream::from_raw_fd(0) };
             conn.set_read_timeout(Some(Duration::from_secs(5)))?;
             conn.set_write_timeout(Some(Duration::from_secs(5)))?;
-            if request(&cfg, &mut conn).is_err() {
+            if args[2] == "watch" {
+                if watch::serve(&cfg, &mut conn).is_err() {
+                    let _ = writeln!(conn, "{{}}");
+                }
+            } else if request(&cfg, &mut conn).is_err() {
                 let _ = writeln!(conn, "unavailable ");
                 eprintln!("Mailbox temporarily unavailable");
             }

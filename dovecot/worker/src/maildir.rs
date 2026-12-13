@@ -192,8 +192,9 @@ pub fn migrate(a: &Account, password: &[u8]) -> Result<()> {
     let backup = File::open(&a.cfg.state)?;
     backup.try_lock()?;
     a.progress("preparing", 0, 0)?;
-    drain()?;
     let (mut record, key) = Record::generate(a.user, password)?;
+    a.issue(&record)?;
+    drain()?;
     let src = a.home.join("mail");
     let stage = a.home.join(".mail-pilot-staging");
     fs::create_dir_all(&a.home)?;

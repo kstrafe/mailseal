@@ -27,14 +27,29 @@ identity = dict(user=5000, group=5000, extra_groups=[])
 listener = socket.socket(socket.AF_UNIX)
 listener.bind('/tmp/auth.sock')
 listener.listen()
+os.chmod('/tmp/auth.sock', 0o600)
+monitor = socket.socket(socket.AF_UNIX)
+monitor.bind('/tmp/watch.sock')
+os.chown('/tmp/watch.sock', 0, 5001)
+os.chmod('/tmp/watch.sock', 0o660)
+monitor.listen()
 
 
-def serve():
+def watch(**args):
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(5)
+        sock.connect('/tmp/watch.sock')
+        sock.sendall(json.dumps(args).encode() + b'\n')
+        return json.loads(sock.makefile().readline())
+
+
+
+def serve(sock=listener, action="serve"):
     # Emulate systemd Accept=yes, with one unprivileged process per connection.
     while True:
-        conn, _ = listener.accept()
+        conn, _ = sock.accept()
         with conn:
-            child = subprocess.Popen([worker, 'serve'], stdin=conn, **identity)
+            child = subprocess.Popen([worker, action], stdin=conn, **identity)
             threading.Thread(target=child.wait, daemon=True).start()
 
 
@@ -137,6 +152,7 @@ def recovery_notice(client):
 
 
 threading.Thread(target=serve, daemon=True).start()
+threading.Thread(target=serve, args=(monitor, "watch"), daemon=True).start()
 deliver(other)
 deliver('carol@family.test')
 deliver(user)
@@ -194,6 +210,12 @@ for _ in range(100):
         break
     time.sleep(.1)
 assert record.exists()
+assert watch(user=user,password='wrong') == {}
+assert watch(user=user,ticket='guess') == {}
+ticket = watch(user=user,password=password)['ticket']
+assert watch(user=user,ticket=ticket) == {'stage':'complete'}
+assert watch(user='carol@family.test',ticket=ticket) == {}
+print('PASS progress ticket requires password and is scoped to the migrated mailbox')
 with login(user, password) as client:
     assert snapshot(client) == original
     secret = recovery_notice(client)

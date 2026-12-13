@@ -32,6 +32,7 @@ let
   '';
   settings = pkgs.writeText "mail-pilot.json" (builtins.toJSON {
     inherit root state socket accounts;
+    runtime = "/run/mailseal";
     seal = toString seal;
     notice = "${binaries}/bin/mailseal-notice";
     date = "${pkgs.coreutils}/bin/date";

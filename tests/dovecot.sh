@@ -8,6 +8,7 @@ mkdir /tmp/auth-modules
 cp -a "$auth/." /tmp/auth-modules/
 ln -s "$TOOLS/binaries/lib/libauthdb_mailseal.so" /tmp/auth-modules/
 mount --bind /tmp/auth-modules "$auth"
+install -d -m700 -o5000 -g5000 /run/mailseal
 mkdir /run/dovecot2 /tmp/{keys,vmail}
 chown 5000:5000 /tmp/{keys,vmail}
 cat >/tmp/dove.conf <<CONF
