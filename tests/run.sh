@@ -36,4 +36,7 @@ echo 'PASS loopback only, local MX and A records, unknown names rejected'
 mkdir -p /run/current-system/sw/lib/dovecot
 ln -s "$TOOLS/modules" /run/current-system/sw/lib/dovecot/modules
 export PATH="$TOOLS/dovecot/bin:$PATH"
+mkdir -m 700 /tmp/pgtest
+chown 5001:5001 /tmp/pgtest
+setpriv --reuid=5001 --regid=5001 --clear-groups bash "$TESTS/roundcube.sh"
 bash "$TESTS/dovecot.sh"

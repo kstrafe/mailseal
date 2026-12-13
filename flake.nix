@@ -27,7 +27,7 @@
         postgres = pkgs.postgresql_15;
       };
       path = pkgs.lib.makeBinPath (with pkgs; [
-        bash coreutils gnugrep gnused util-linux iproute2 dnsmasq dnsutils python3
+        bash coreutils diffutils gnugrep gnused util-linux iproute2 dnsmasq dnsutils python3
       ]);
       test = pkgs.writeShellScriptBin "test-mailserver" ''
         set -eu
@@ -41,7 +41,7 @@
           --mount --propagation private --net --uts --pid --fork --kill-child --mount-proc \
           ${pkgs.coreutils}/bin/env -i PATH=${path} HOME=/tmp LC_ALL=C \
           TOOLS=${tools} TESTS=${./tests} BROWSER_KEY=${./roundcube/browser-key.php} \
-          UPGRADE=${./roundcube/upgrade-browser-key.sh} \
+          SCHEMA=${./roundcube/schema.sql} UPGRADE=${./roundcube/upgrade-browser-key.sh} \
           ${pkgs.bash}/bin/bash ${./tests}/run.sh
       '';
     in {
