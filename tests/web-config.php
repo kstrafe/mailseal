@@ -9,4 +9,5 @@ $config['temp_dir'] = '/tmp/pgtest/';
 $config['des_key'] = file_get_contents('/tmp/pgtest/des_key');
 $config['session_storage'] = 'php';
 $config['ip_check'] = false;
-$config['log_driver'] = 'php';
+$config['log_driver'] = 'file';
+$config['log_logins'] = true;

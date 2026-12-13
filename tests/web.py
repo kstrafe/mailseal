@@ -14,7 +14,7 @@ def browser():
     return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
-def check_progress():
+def submit(password):
     site = 'http://mail.example.test:8080/'
     client = browser()
     with client.open(site, timeout=5) as response:
@@ -23,14 +23,36 @@ def check_progress():
     assert token, "Missing Roundcube login form"
     payload = urllib.parse.urlencode(dict(
         _task='login', _action='login', _token=token[1],
-        _user='carol@family.test', _pass='synthetic-test-password',
+        _user='carol@family.test', _pass=password,
     )).encode()
-    gate = Path('/tmp/hold-notice')
-    gate.touch()
     with client.open(site + '?_task=login', payload, timeout=15) as response:
         url = response.url
         page = response.read()
-    assert url == site + '?_task=login&_action=mailseal', 'Missing progress redirect'
+    return client, url, page
+
+
+def check_progress():
+    gate = Path('/tmp/hold-notice')
+    gate.touch()
+    client, url, page = submit('synthetic-test-password')
+    assert url.endswith('?_task=login&_action=mailseal'), 'Missing progress redirect'
+    try:
+        submit('wrong-test-password')
+    except urllib.error.HTTPError as error:
+        assert error.code == 401 and b'messages verified' not in error.read()
+    else:
+        raise AssertionError('Bad password did not return HTTP 401')
+    log = Path('/tmp/pgtest/userlogins.log')
+    lines = log.read_text()
+    assert lines.count('Mailbox migration for carol@family.test') == 1
+    assert lines.count('Failed login for carol@family.test') == 1
+    assert 'test-password' not in lines and 'ticket' not in lines
+    f2b = Path(os.environ['TOOLS']) / 'fail2ban'
+    matched = subprocess.check_output([
+        f2b / 'bin/fail2ban-regex', '-c', f2b / 'etc/fail2ban',
+        '-o', 'ip', log, 'roundcube-auth'], text=True)
+    assert matched.splitlines() == ['127.0.0.1'], matched
+    print('PASS Fail2ban matches only the wrong password during migration', flush=True)
     try:
         browser().open(url, timeout=5)
     except urllib.error.HTTPError as error:

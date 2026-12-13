@@ -42,6 +42,7 @@
         roundcube = import ./roundcube/package.nix { inherit pkgs; };
         php = pkgs.php85.withExtensions ({ enabled, all }: [ all.pspell ] ++ enabled);
         postgres = pkgs.postgresql_15;
+        fail2ban = pkgs.fail2ban;
       };
       path = pkgs.lib.makeBinPath (with pkgs; [
         bash coreutils diffutils gnugrep gnused util-linux iproute2 dnsmasq dnsutils python3 openssl

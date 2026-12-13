@@ -3,10 +3,12 @@
 final class mailseal extends rcube_plugin
 {
     private ?array $attempt = null;
+    private ?array $grant = null;
 
     public function init()
     {
         $this->add_hook('authenticate', [$this, 'attempt']);
+        $this->add_hook('write_log', [$this, 'classify']);
         $this->add_hook('login_failed', [$this, 'failed']);
         $this->add_hook('startup', [$this, 'progress']);
     }
@@ -34,25 +36,55 @@ final class mailseal extends rcube_plugin
     public function attempt($args)
     {
         unset($_SESSION['mailseal']);
+        $this->grant = $this->attempt = null;
         if (!empty($args['valid']) && empty($args['abort']) && is_string($args['pass'])) {
             $this->attempt = ['user' => strtolower($args['user']), 'password' => $args['pass']];
         }
         return $args;
     }
 
-    public function failed($args)
+    private function verifyProgress(): void
     {
         if ($this->attempt === null) {
+            return;
+        }
+        $attempt = $this->attempt;
+        $this->attempt = null;
+        $ticket = $this->query($attempt)['ticket'] ?? null;
+        if (is_string($ticket) && $ticket !== '') {
+            $this->grant = ['user' => $attempt['user'], 'ticket' => $ticket];
+        }
+    }
+
+    // Roundcube logs before login_failed. Preserve failed attempts verbatim
+    // unless the worker has independently verified this user's password.
+    public function classify($args)
+    {
+        $prefix = match ($args['name']) {
+            'errors' => 'IMAP Error: Login failed for ',
+            'userlogins' => 'Failed login for ',
+            default => null,
+        };
+        if ($prefix === null || $this->attempt === null
+            || stripos($args['line'], $prefix . $this->attempt['user'] . ' ') !== 0) {
             return $args;
         }
-        $user = $this->attempt['user'];
-        $ticket = $this->query($this->attempt)['ticket'] ?? null;
-        $this->attempt = null;
-        if (!is_string($ticket) || !$ticket) {
-            return $args; // Preserve Roundcube's real login failure.
+        $this->verifyProgress();
+        if ($this->grant !== null) {
+            $args['line'] = sprintf('Mailbox migration for %s from %s',
+                $this->grant['user'], rcube_utils::remote_ip());
+        }
+        return $args;
+    }
+
+    public function failed($args)
+    {
+        $this->verifyProgress();
+        if ($this->grant === null || strtolower($args['user']) !== $this->grant['user']) {
+            return $args;
         }
         rcmail::get_instance()->session->regenerate_id(false);
-        $_SESSION['mailseal'] = ['user' => $user, 'ticket' => $ticket];
+        $_SESSION['mailseal'] = $this->grant;
         header('Cache-Control: no-store');
         header('Location: ./?_task=login&_action=mailseal', true, 303);
         exit;
