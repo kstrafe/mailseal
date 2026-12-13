@@ -52,7 +52,7 @@ let
     };
   };
   pathType = types.strMatching "/[a-zA-Z0-9_+.-]+(/[a-zA-Z0-9_+.-]+)*";
-  nameType = types.strMatching "[a-z_][a-z0-9_-]*";
+  nameType = types.strMatching "[a-zA-Z_][a-zA-Z0-9_-]*";
 in {
   options.services.mailseal = {
     enable = lib.mkEnableOption "Mailseal for a virtual-user Dovecot 2.4 Maildir server";

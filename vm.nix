@@ -5,8 +5,8 @@ pkgs.testers.runNixOSTest {
     imports = [ module ];
     virtualisation.memorySize = 1536;
     networking.hosts."127.0.0.1" = [ "mail.example.test" ];
-    users.groups.pilotmail.gid = 5000;
-    users.users.pilotmail = { uid = 5000; isSystemUser = true; group = "pilotmail"; };
+    users.groups.virtualMail.gid = 5000;
+    users.users.virtualMail = { uid = 5000; isSystemUser = true; group = "virtualMail"; };
     users.users.trapmail = { isSystemUser = true; group = "nogroup"; };
     environment.systemPackages = [ pkgs.python3 pilot.dovecot pilot.dovecot.dovecot_pigeonhole ];
     services.postfix = {
@@ -28,7 +28,7 @@ pkgs.testers.runNixOSTest {
       };
     };
     systemd.tmpfiles.rules = [
-      "d /var/vmail 0700 pilotmail pilotmail -"
+      "d /var/vmail 0700 virtualMail virtualMail -"
       "f /var/log/mailseal.log 0600 root root -"
     ];
     services.roundcube = {
@@ -45,8 +45,8 @@ pkgs.testers.runNixOSTest {
     services.mailseal = {
       roundcube = { enable = true; rememberSeconds = 3600; };
       enable = true;
-      user = "pilotmail";
-      group = "pilotmail";
+      user = "virtualMail";
+      group = "virtualMail";
       accounts."alice@example.test" = { enroll = true; quota = "512K"; };
       accounts."bob@example.test" = {};
     };
@@ -69,7 +69,7 @@ pkgs.testers.runNixOSTest {
         "protocol lmtp".mail_plugins.sieve = true;
         "protocol imap".mail_plugins = { imap_quota = true; imap_sieve = true; };
         "service lmtp" = {
-          user = "pilotmail";
+          user = "virtualMail";
           "unix_listener /run/lmtp".mode = "0600";
         };
       };
