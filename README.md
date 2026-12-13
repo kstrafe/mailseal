@@ -5,10 +5,16 @@ against upstream Dovecot and Roundcube. It contains no production configuration.
 The initial compatibility reference comes from the stravps-2 integration
 through NixOS commit `7bd8548`.
 
-- `dovecot/` holds the Lua authentication adapter, Python key and migration
-  worker and a small C helper using Dovecot's own encrypted streams.
-- `roundcube/` holds the browser-key helper, persistent_login patch and
-  one-time database upgrade. The patch applies to the plugin only.
+- `dovecot/auth/` implements the native passdb and userdb adapter in Rust.
+  A small C shim handles the versioned Dovecot ABI and password schemes.
+- `dovecot/worker/` implements enrollment, mailbox operations and the
+  administrative CLI. It runs under the mail UID. The C helper in
+  `dovecot/seal.c` uses Dovecot's encrypted streams. Dovecot reads the
+  resulting messages with its upstream mail_crypt plugin. The original
+  Python worker and Lua adapter remain as compatibility references.
+- `roundcube/mailseal/` provides the migration progress plugin. The separate
+  browser-key helper, persistent_login patch and database upgrade protect
+  remembered logins. Neither project requires an upstream fork.
 
 These experimental components are for local testing. Do not run the upgrade
 script on an existing database. It clears remembered logins and sessions.
@@ -47,14 +53,36 @@ The runner mounts disposable tmpfs filesystems on /etc, /tmp and /run
 inside the namespace. This setup isolates test services, but other host
 files can still be visible. Run trusted project code only.
 
-## What the test proves
+## Browser and VM tests
+
+Run the extended suite with headless Chromium or build the separate NixOS
+VM test on a machine with KVM available to the Nix builder.
+
+```bash
+nix run --offline .#browser
+nix build --offline --no-link -L .#vm
+```
+
+Omit `--offline` once to populate the store. The tests use synthetic
+accounts and disposable TLS certificates. The browser runs inside the
+network namespace as its own user, with Playwright's browser sandbox
+disabled. Only run trusted fixtures. Chromium trusts the temporary
+HTTPS proxy key for this run. PHP and Dovecot use loopback behind it.
+The VM uses its own hosts entry and a separate IMAPS test certificate.
+
+## What the tests cover
 
 - Alice signs in over IMAP. An incorrect password and SMTP authentication
-  alone do not enroll her. The first valid IMAP attempt gets a temporary
-  failure during migration. The next login sees the same messages, UIDs,
-  flags, dates and subscriptions, plus one local recovery notice.
-- Carol signs in through Roundcube's actual PHP IMAP client on a second
-  synthetic domain. The notice comes from postmaster at her own domain.
+  alone do not enroll her. A small tmpfs forces a low-space failure and
+  leaves the original in place. With space restored, a valid IMAP attempt
+  starts migration and gets a temporary failure. The next login sees the
+  same messages, UIDs, flags, dates and subscriptions, plus one notice.
+- Carol submits Roundcube's login form on a second domain. The test
+  holds migration before encrypting the notice, checks the verified count,
+  and confirms an unrelated session gets HTTP 403. The browser variant
+  signs in concurrently over HTTPS, checks the mobile layout and waits for
+  automatic refresh to reach completion with just one form submission.
+  Roundcube's IMAP client checks for one notice from her domain.
   Bob stays outside the enrollment group.
 - After a simulated interrupted publication, the same notice and key work.
   We check the encrypted message headers and search the fixture mailbox
@@ -65,12 +93,20 @@ files can still be visible. Run trusted project code only.
 - A separate PHP test uses the patched persistent_login plugin, Roundcube
   crypto helpers, a disposable PostgreSQL database and simulated browser
   cookies. It tests upgrade, renewal, rotation, replay, expiry and logout.
-- The Rust notice renderer rejects malformed input. Its unit test runs
-  when Nix builds it. With a local Rust toolchain, use
-  `cargo test --offline --locked` to run it separately.
+- The Python reference reads a Rust key record and changes its password.
+  The Rust worker opens that record and Dovecot reads the same mailbox.
+  Nix runs the Rust workspace tests when building the binaries.
+- The VM runs systemd socket activation and a real Fail2ban Dovecot jail.
+  Two source addresses exercise bad credentials and the temporary migration
+  response. LMTP rejects oversized mail before the first successful login
+  with a strict 512 KiB quota and zero grace. A Postfix alias forwards a
+  control message to a local Maildir. The test checks the forwarded inbox
+  and mail queue after migration. It restores the encrypted tree and
+  wrapped keys without the retained plaintext copy and compares both
+  messages byte for byte over IMAPS using SHA-256 digests.
 
-The interrupted publication and interrupted cutover log entries are
-expected fault injections. Exit status zero indicates success.
+The low-space and interrupted cutover tests intentionally log a pause
+and temporary mailbox failures. Exit status zero indicates success.
 
 ## Recovery notice prototype
 
@@ -89,16 +125,19 @@ must save it outside the mailbox before they lose access. Memory-backed
 files can be swapped. The fixture scan does not establish resistance to
 disk forensics or cover historical backups. Never use real keys in tests.
 
-## Next tests
+## Progress and deployment limits
 
-1. Replace the Lua adapter and Python worker incrementally with Rust.
-   Run the same fixtures against both implementations, including cross-read
-   tests for old key records and previously encrypted messages.
-2. Add Roundcube's progress page and exercise it through a real browser
-   against an isolated HTTPS endpoint. Validate per-session authorization,
-   two simultaneous logins, pause and resume, and polling without repeated
-   authentication or Fail2ban penalties.
-3. Add a NixOS VM with systemd socket activation, Postfix, forwarding
-   traps, Fail2ban and a backup restore. Verify no recovery message reaches
-   an SMTP queue or redirected inbox, even across crashes and quota errors.
-   Use private test DNS and a disposable certificate authority.
+Only the Dovecot auth worker should reach the privileged authentication
+socket. Roundcube uses a separate read-only socket. On a failed login the
+plugin can obtain a mailbox-specific progress ticket by proving knowledge
+of the password. The server keeps the ticket in the web session. Subsequent
+page requests use that ticket, without retrying IMAP. Tickets expire after
+30 minutes based on the worker's runtime file timestamp. Closing the page
+does not stop migration. Sign in again after completion.
+
+This repository has no production switch. Before rollout, test legacy
+Maildirs missing message sizes, writes that run out of space mid-copy,
+long-running migrations and actual Roundcube log filters
+with the deployment's Fail2ban rules. The VM tests Dovecot's jail only.
+Review handling of existing IMAP sessions and temporary plaintext backups.
+The VM restore is a local exercise and provides no off-site backup.
