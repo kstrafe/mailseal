@@ -317,7 +317,11 @@ with login(user, legacy) as client:
 print('PASS Python reads Rust key and Rust reads Python rewrap', flush=True)
 password = legacy
 new = 'different-test-password'
+# Simulate a still-fresh progress session when changing credentials.
+os.utime(Path('/run/mailseal') / user)
+assert watch(user=user, ticket=ticket) == {'stage': 'complete'}
 manage('passwd', password, new, new)
+assert watch(user=user, ticket=ticket) == {}
 denied(password)
 smtp(new)
 with login(user, new) as client:

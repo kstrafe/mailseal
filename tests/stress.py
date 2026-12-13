@@ -55,6 +55,9 @@ def exercise(worker, identity, password, login, restart, watch):
     for fault in ('full', 'kill', 'edit'):
         gate = Path('/tmp/hold-message' if fault == 'full' else '/tmp/hold-notice')
         gate.touch()
+        pause = Path('/tmp/hold-message')
+        if fault == 'kill':
+            pause.touch()
         client, server = socket.socketpair()
         with client, server, subprocess.Popen([worker, 'serve'], stdin=server,
                 start_new_session=True, **identity) as proc:
@@ -82,6 +85,12 @@ def exercise(worker, identity, password, login, restart, watch):
                     assert proc.wait(timeout=15) == 0
                 filler.unlink()
             else:
+                if fault == 'kill':
+                    # Simulate 31 minutes passing during a long copy. A read
+                    # cannot extend an expired ticket. Worker progress can.
+                    os.utime(Path('/run/mailseal') / user, (0, 0))
+                    assert watch(user=user, ticket=previous) == {}
+                    pause.unlink()
                 until(lambda: any(stage.glob('new/*.mailseal,S=*')), proc)
                 progress = watch(user=user, ticket=previous)
                 assert progress == dict(stage='encrypting', done=count, total=count)

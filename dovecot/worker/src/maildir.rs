@@ -188,6 +188,8 @@ fn walk(
                     || count.messages == 1)
             {
                 a.progress("encrypting", count.messages, total.messages)?;
+                // A web status failure must not prevent the mailbox cutover.
+                let _ = a.heartbeat();
             }
         } else if key.is_some() && name != "dovecot.index.cache" {
             fs::copy(&path, &dest)?;
@@ -316,6 +318,7 @@ fn drain() -> Result<()> {
 pub fn migrate(a: &Account, password: &[u8]) -> Result<()> {
     let backup = File::open(&a.cfg.state)?;
     backup.try_lock()?;
+    a.revoke_ticket()?;
     a.progress("preparing", 0, 0)?;
     let (mut record, key) = Record::generate(a.user, password)?;
     a.issue(&record)?;

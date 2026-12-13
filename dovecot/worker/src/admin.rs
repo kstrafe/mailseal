@@ -125,6 +125,7 @@ pub fn manage(a: &Account, action: &str) -> Result<()> {
             if recover {
                 data.recovery = None;
             }
+            a.revoke_ticket()?;
         }
         "recovery-key" => {
             let secret = data.recovery_secret(a.user, &key)?;
