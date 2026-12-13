@@ -7,6 +7,8 @@ through NixOS commit `7bd8548`.
 
 - `dovecot/auth/` implements the native passdb and userdb adapter in Rust.
   A small C shim handles the versioned Dovecot ABI and password schemes.
+  The companion `mailseal_guard` storage plugin holds a shared lock for
+  the lifetime of each plaintext mail session.
 - `dovecot/worker/` implements enrollment, mailbox operations and the
   administrative CLI. It runs under the mail UID. The C helper in
   `dovecot/seal.c` uses Dovecot's encrypted streams. Dovecot reads the
@@ -53,13 +55,14 @@ The runner mounts disposable tmpfs filesystems on /etc, /tmp and /run
 inside the namespace. This setup isolates test services, but other host
 files can still be visible. Run trusted project code only.
 
-## Browser and VM tests
+## Browser, stress and VM tests
 
 Run the extended suite with headless Chromium or build the separate NixOS
 VM test on a machine with KVM available to the Nix builder.
 
 ```bash
 nix run --offline .#browser
+nix run --offline .#stress
 nix build --offline --no-link -L .#vm
 ```
 
@@ -83,7 +86,17 @@ The VM uses its own hosts entry and a separate IMAPS test certificate.
   signs in concurrently over HTTPS, checks the mobile layout and waits for
   automatic refresh to reach completion with just one form submission.
   Roundcube's IMAP client checks for one notice from her domain.
-  Bob stays outside the enrollment group.
+  A second attempt with a wrong password gets HTTP 401. The pinned
+  `roundcube-auth` Fail2ban filter runs against Roundcube's own login log.
+  Only the incorrect password matches. Bob stays outside enrollment.
+- A pre-existing IMAP connection prevents migration while retaining access.
+  A stale plaintext lookup after publication fails to open a new session.
+- The stress test fills the private 128 MiB tmpfs during copying, kills a
+  worker at notice creation, then rewrites a source message while keeping
+  its size and mtime. Each run must stop before publication. A successful
+  retry checks the hashes of 129 messages including a 16 MiB body and
+  verifies that exactly one new recovery notice arrived. The intentional
+  full-disk failure prints `Fatal: Encryption failed` from the helper.
 - After a simulated interrupted publication, the same notice and key work.
   We check the encrypted message headers and search the fixture mailbox
   trees, key records and Dovecot log for the raw recovery secret. The test
@@ -125,19 +138,69 @@ must save it outside the mailbox before they lose access. Memory-backed
 files can be swapped. The fixture scan does not establish resistance to
 disk forensics or cover historical backups. Never use real keys in tests.
 
-## Progress and deployment limits
+## Before a pilot
 
-Only the Dovecot auth worker should reach the privileged authentication
-socket. Roundcube uses a separate read-only socket. On a failed login the
-plugin can obtain a mailbox-specific progress ticket by proving knowledge
-of the password. The server keeps the ticket in the web session. Subsequent
-page requests use that ticket, without retrying IMAP. Tickets expire after
-30 minutes based on the worker's runtime file timestamp. Closing the page
-does not stop migration. Sign in again after completion.
+The flake runs disposable fixtures. Its paths, credentials and test gates
+belong only in those fixtures. There is no production activation target.
 
-This repository has no production switch. Before rollout, test legacy
-Maildirs missing message sizes, writes that run out of space mid-copy,
-long-running migrations and actual Roundcube log filters
-with the deployment's Fail2ban rules. The VM tests Dovecot's jail only.
-Review handling of existing IMAP sessions and temporary plaintext backups.
-The VM restore is a local exercise and provides no off-site backup.
+1. Use the native auth module and the companion `mailseal_guard` plugin
+   built for the same Dovecot ABI. Enable the guard across IMAP, POP3,
+   LMTP and administrative mailbox processes, including accounts that
+   have yet to opt in. Start with a full Dovecot restart in a maintenance
+   window. Existing processes cannot acquire newly installed hooks.
+   Every mailbox writer must participate in locking. Quiesce external
+   writers and disable stale auth caching before enrollment.
+2. Use a private, local key directory shared by the worker and mail UID.
+   The guard and worker must see the same state directory, lock files
+   and canonical mailbox names. Keep the authentication socket restricted
+   to Dovecot auth workers. Give webmail only the separate progress socket.
+   Ensure the worker sees LMTP processes in /proc and that LMTP workers
+   exit after one request. Allow for the peak size of both Maildirs.
+3. Before enabling login-triggered migration, run the configured Rust
+   worker as the mail UID with `mail-pilot preflight ADDRESS`. It takes
+   locks and scans the pending mailbox without migrating or renaming mail.
+   It reports message count, source bytes, missing virtual sizes, estimated
+   bytes needed and available storage. The estimate includes 8 KiB per file
+   and 64 MiB headroom. It cannot reserve space. A quota-enabled mailbox
+   with missing or invalid numeric `W=` fields must be reviewed before
+   enrollment. The worker stops to preserve existing filenames and UID
+   associations. Do not enable a failing account.
+4. Test a disposable mailbox first. Confirm delivery, quota, the recovery
+   notice and a restore before adding any real account. Keep a verified
+   independent backup of the mailbox and wrapped keys together.
+
+## Interruption and recovery
+
+`mail-pilot status ADDRESS` reports a busy mailbox while the account lock
+is exclusive. Before publication the original remains authoritative. Fix
+the underlying fault and retry a valid login. The worker replaces its
+reserved `.mail-pilot-staging` directory and starts the copy again.
+Never place unrelated data in that directory.
+
+An interrupted cutover with `sealed/commit` requires review. Keep both
+trees, the journal and all key records. After inspecting the cause, use
+`mail-pilot resume ADDRESS` with the enrollment password. The worker checks
+the original tree's names, file identities, sizes and change times against
+the saved inventory. This detects ordinary changes between passes.
+A mismatch or missing inventory requires
+manual investigation, including older interrupted migrations. Never
+discard the journal to make a login succeed.
+
+## Progress and remaining limits
+
+Roundcube requests a ticket using the login password over the restricted
+progress socket. With `log_logins` enabled, the plugin reclassifies only
+a verified migration as a migration event. Wrong passwords and failures
+without a ticket retain their normal failure logs. The server keeps the
+ticket in the web session. Page refreshes do not retry IMAP or renew the
+ticket. Verified copy progress and completion refresh the 30-minute
+window. A new migration, Rust password change or recovery revokes the old
+ticket. Closing the page leaves migration running. Sign in again after
+completion.
+
+The VM runs a real Dovecot jail. The Roundcube test exercises the filter
+against file logs, so still validate the deployed journal format and jail
+configuration in staging. Test representative multi-gigabyte mailboxes,
+very large folders, backup consistency, suspended sessions and the actual
+storage backend before rollout. The stress test simulates elapsed time
+for ticket expiry. The VM restore provides no off-site backup.
