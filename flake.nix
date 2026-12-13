@@ -17,6 +17,12 @@
         socket = "/tmp/auth.sock";
         # Hold the fixture at a real progress boundary on request.
         wrapSeal = program: pkgs.writeShellScript "test-seal" ''
+          if [[ -e /tmp/hold-message ]]; then
+            for i in {1..900}; do
+              [[ -e /tmp/hold-message ]] || break
+              ${pkgs.coreutils}/bin/sleep 0.05
+            done
+          fi
           if [[ -e /tmp/hold-notice && $(${pkgs.coreutils}/bin/readlink "/proc/self/fd/$1") == *memfd:mailseal* ]]; then
             for i in {1..900}; do
               [[ -e /tmp/hold-notice ]] || break
@@ -48,14 +54,14 @@
       path = pkgs.lib.makeBinPath (with pkgs; [
         bash coreutils diffutils gnugrep gnused util-linux iproute2 dnsmasq dnsutils python3 openssl
       ]);
-      test = mkTest false;
+      test = mkTest "test";
       browsers = pkgs.playwright-driver.selectBrowsers {
         withChromium = false;
         withWebkit = false;
         withFirefox = false;
         withFfmpeg = false;
       };
-      mkTest = browser: pkgs.writeShellScriptBin "test-mailserver" ''
+      mkTest = mode: pkgs.writeShellScriptBin "test-mailserver" ''
         set -eu
         if [[ $UID == 0 ]]; then
           echo 'Run as an unprivileged user with subordinate UID and GID mappings.' >&2
@@ -66,7 +72,8 @@
         exec ${pkgs.util-linux}/bin/unshare --map-auto --map-root-user \
           --mount --propagation private --net --uts --pid --fork --kill-child --mount-proc \
           ${pkgs.coreutils}/bin/env -i PATH=${path} HOME=/tmp LC_ALL=C \
-          ${pkgs.lib.optionalString browser ''
+          MAILSEAL_MODE=${mode} \
+          ${pkgs.lib.optionalString (mode == "browser") ''
             BROWSER_FONTS=${pkgs.dejavu_fonts}/share/fonts PLAYWRIGHT_BROWSERS_PATH=${browsers} \
             NODE=${pkgs.nodejs}/bin/node PLAYWRIGHT=${pkgs.playwright-driver} \
           ''}TOOLS=${tools} TESTS=${./tests} BROWSER_KEY=${./roundcube/browser-key.php} \
@@ -77,14 +84,20 @@
       packages.${system} = {
         inherit test;
         default = test;
-        browser = mkTest true;
+        stress = mkTest "stress";
+        browser = mkTest "browser";
         vm = import ./vm.nix { inherit pkgs pilot tools; };
       };
       apps.${system} = {
+        stress = {
+          type = "app";
+          meta.description = "Exercise migration interruption and storage failures on a larger mailbox";
+          program = "${mkTest "stress"}/bin/test-mailserver";
+        };
         browser = {
           type = "app";
           meta.description = "Run Roundcube login and progress tests with Chromium over HTTPS";
-          program = "${mkTest true}/bin/test-mailserver";
+          program = "${mkTest "browser"}/bin/test-mailserver";
         };
         test = {
           type = "app";

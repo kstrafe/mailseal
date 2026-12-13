@@ -42,7 +42,10 @@ struct Account<'a> {
 }
 
 fn save(path: &Path, value: &impl Serialize) -> Result<()> {
-    let temp = path.with_extension(format!("tmp.{}", std::process::id()));
+    // A killed process can leave a temporary file behind across PID reuse.
+    let mut nonce = [0; 16];
+    openssl::rand::rand_bytes(&mut nonce)?;
+    let temp = path.with_extension(format!("tmp.{:032x}", u128::from_be_bytes(nonce)));
     let mut out = File::options().create_new(true).write(true).open(&temp)?;
     let result = (|| -> Result<()> {
         serde_json::to_writer(&mut out, value)?;

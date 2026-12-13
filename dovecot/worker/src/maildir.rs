@@ -4,7 +4,8 @@ use crate::{
     save,
 };
 use anyhow::{Result, ensure};
-use openssl::rand::rand_bytes;
+use openssl::{rand::rand_bytes, sha::Sha256};
+use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     io::{Read, Seek, Write},
@@ -95,11 +96,12 @@ fn notice(a: &Account, dest: &Path, data: &mut Record, key: &Key) -> Result<()> 
     Ok(())
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Default, PartialEq, Serialize, Deserialize)]
 struct Counts {
     bytes: u64,
     files: u64,
     messages: u64,
+    fingerprint: [u8; 32],
 }
 
 fn walk(
@@ -112,11 +114,36 @@ fn walk(
 ) -> Result<()> {
     let kind = src.file_name().unwrap();
     let message = kind == "new" || kind == "cur";
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let path = entry.path();
-        let dest = dst.join(entry.file_name());
+    // Detect edits that preserve byte and message totals, including Maildir
+    // flag renames. Do not include atime, since sealing reads each message.
+    let mut entries = fs::read_dir(src)?
+        .map(|entry| entry.map(|e| e.file_name()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_unstable();
+    for name in entries {
+        let path = src.join(&name);
+        let dest = dst.join(&name);
         let meta = fs::symlink_metadata(&path)?;
+        let mut hash = Sha256::new();
+        hash.update(&count.fingerprint);
+        // The original root can be renamed from mail to mail.plain.
+        let relative = path.strip_prefix(&a.home)?.components().skip(1);
+        for component in relative {
+            hash.update(component.as_os_str().as_encoded_bytes());
+            hash.update(&[0]);
+        }
+        for value in [
+            meta.dev(),
+            meta.ino(),
+            meta.len(),
+            meta.ctime() as u64,
+            meta.ctime_nsec() as u64,
+            meta.mtime() as u64,
+            meta.mtime_nsec() as u64,
+        ] {
+            hash.update(&value.to_le_bytes());
+        }
+        count.fingerprint = hash.finish();
         ensure!(meta.uid() == a.uid && kind != "tmp", "unsafe Maildir entry");
         if meta.is_dir() {
             ensure!(!message, "nested Maildir");
@@ -141,7 +168,7 @@ fn walk(
             {
                 a.progress("encrypting", count.messages, total.messages)?;
             }
-        } else if key.is_some() && entry.file_name() != "dovecot.index.cache" {
+        } else if key.is_some() && name != "dovecot.index.cache" {
             fs::copy(&path, &dest)?;
             let f = File::open(&dest)?;
             f.set_modified(meta.modified()?)?;
@@ -151,6 +178,36 @@ fn walk(
     if key.is_some() {
         File::open(dst)?.sync_all()?;
     }
+    Ok(())
+}
+
+fn inspect(a: &Account, src: &Path) -> Result<Option<Counts>> {
+    if !src.try_exists()? {
+        return Ok(None);
+    }
+    ensure!(src.symlink_metadata()?.is_dir(), "invalid mail root");
+    let mut counts = Counts::default();
+    walk(a, src, src, None, &mut counts, &Counts::default())?;
+    Ok(Some(counts))
+}
+
+// A crash after staging but before moving the original can leave both
+// trees in place. Never resume over mail received or edited in the meantime.
+pub fn check_resume(a: &Account) -> Result<()> {
+    let src = a.home.join("mail");
+    let retained = a.home.join("mail.plain");
+    let original = if retained.try_exists()? {
+        ensure!(!src.try_exists()?, "conflicting original paths");
+        retained
+    } else {
+        src
+    };
+    let expected: Option<Counts> =
+        serde_json::from_slice(&fs::read(a.home.join("sealed/source"))?)?;
+    ensure!(
+        inspect(a, &original)? == expected,
+        "original mailbox changed since staging"
+    );
     Ok(())
 }
 
@@ -210,10 +267,9 @@ pub fn migrate(a: &Account, password: &[u8]) -> Result<()> {
     }
     let dest = stage.join("mail");
     fs::create_dir_all(&dest)?;
-    let mut total = Counts::default();
-    if src.try_exists()? {
-        ensure!(src.symlink_metadata()?.is_dir(), "invalid mail root");
-        walk(a, &src, &dest, None, &mut total, &Counts::default())?;
+    let original = inspect(a, &src)?;
+    let total = original.as_ref().map_or(0, |c| c.messages);
+    if let Some(expected) = &original {
         let mut space = std::mem::MaybeUninit::<libc::statvfs>::uninit();
         let file = File::open(&stage)?;
         ensure!(
@@ -222,12 +278,12 @@ pub fn migrate(a: &Account, password: &[u8]) -> Result<()> {
         );
         let space = unsafe { space.assume_init() };
         ensure!(
-            space.f_bavail * space.f_frsize > total.bytes + total.files * 8192 + (64 << 20),
+            space.f_bavail * space.f_frsize > expected.bytes + expected.files * 8192 + (64 << 20),
             "insufficient space"
         );
         let mut copied = Counts::default();
-        walk(a, &src, &dest, Some(&key), &mut copied, &total)?;
-        ensure!(copied == total, "mailbox changed");
+        walk(a, &src, &dest, Some(&key), &mut copied, expected)?;
+        ensure!(&copied == expected, "mailbox changed");
     }
     for name in ["new", "cur", "tmp"] {
         fs::create_dir_all(dest.join(name))?;
@@ -235,7 +291,12 @@ pub fn migrate(a: &Account, password: &[u8]) -> Result<()> {
     if a.opts.recovery_notice {
         notice(a, &dest, &mut record, &key)?
     }
-    a.progress("switching", total.messages, total.messages)?;
+    a.progress("switching", total, total)?;
+    ensure!(
+        inspect(a, &src)? == original,
+        "source changed during encryption"
+    );
+    save(&stage.join("source"), &original)?;
     File::open(&dest)?.sync_all()?;
     save(&stage.join("commit"), &record)?;
     let sealed = a.home.join("sealed");

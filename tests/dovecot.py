@@ -65,7 +65,7 @@ def check_reference(password):
         assert proc.wait(timeout=5) == 0
 
 
-def manage(action, *answers, tool=worker):
+def manage(action, *answers, tool=worker, expected=0):
     master, slave = pty.openpty()
     try:
         proc = subprocess.Popen([tool, action, user], stdin=slave, stderr=slave,
@@ -80,7 +80,7 @@ def manage(action, *answers, tool=worker):
                 answer = secret
             os.write(master, answer.encode() + b'\n')
             output = b''
-        assert proc.wait(timeout=10) == 0, action
+        assert proc.wait(timeout=10) == expected, action
         if action == 'recovery-key':
             return secret
     finally:
@@ -153,6 +153,11 @@ def recovery_notice(client):
 
 threading.Thread(target=serve, daemon=True).start()
 threading.Thread(target=serve, args=(monitor, "watch"), daemon=True).start()
+if os.environ.get('MAILSEAL_MODE') == 'stress':
+    from stress import exercise
+    exercise(worker, identity, password, login, restart, watch)
+    raise SystemExit(0)
+
 deliver(other)
 deliver('carol@family.test')
 deliver(user)
@@ -253,6 +258,13 @@ print('PASS migration, folders, UID, flags, contents, lock and failed login', fl
 record.unlink()
 assert watch(user=user, ticket=ticket) == {'stage': 'paused'}
 assert 'UNAVAILABLE' in denied(password)
+# A changed original must never be overwritten by a stale publication.
+extra = home / 'mail.plain/new-after-interruption'
+extra.write_text('unexpected mail')
+os.chown(extra, 5000, 5000)
+manage('resume', password, expected=1)
+assert not record.exists() and (home / 'sealed/commit').exists()
+extra.unlink()
 manage('resume', password)
 assert watch(user=user, ticket=ticket) == {'stage': 'complete'}
 os.utime(Path('/run/mailseal') / user, (0, 0))

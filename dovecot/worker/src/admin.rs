@@ -89,6 +89,7 @@ pub fn manage(a: &Account, action: &str) -> Result<()> {
                 "conflicting records"
             );
         }
+        maildir::check_resume(a)?;
         a.publish(&data)?;
         return a.progress("complete", 0, 0);
     }
