@@ -228,8 +228,13 @@ print('PASS migration, folders, UID, flags, contents, lock and failed login', fl
 # Simulate a crash between publishing the mailbox and removing its journal.
 (home / 'sealed/commit').write_bytes(record.read_bytes())
 record.unlink()
+assert watch(user=user, ticket=ticket) == {'stage': 'paused'}
 assert 'UNAVAILABLE' in denied(password)
 manage('resume', password)
+assert watch(user=user, ticket=ticket) == {'stage': 'complete'}
+os.utime(Path('/run/mailseal') / user, (0, 0))
+assert watch(user=user, ticket=ticket) == {}
+print('PASS progress reports paused and resumed publication and rejects expired tickets')
 restart('dove')
 deliver(user)
 deliver(other)
