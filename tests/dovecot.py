@@ -1,5 +1,9 @@
 """Real Dovecot, dummy accounts, an isolated loopback and tmpfs (no VM)."""
 from contextlib import closing
+from email import policy
+from email.parser import BytesParser
+import json
+import re
 import fcntl
 import imaplib
 import os
@@ -102,6 +106,24 @@ def snapshot(client):
     return uidvalidity, client.fetch('1', '(UID FLAGS INTERNALDATE RFC822)')
 
 
+def recovery_notice(client):
+    client.select('INBOX', readonly=True)
+    status, hits = client.search(None, 'HEADER', 'Subject', '"save your recovery key"')
+    assert status == 'OK' and len(hits[0].split()) == 1, 'Expected one recovery email'
+    status, response = client.fetch(hits[0], '(BODY.PEEK[])')
+    assert status == 'OK'
+    message = BytesParser(policy=policy.default).parsebytes(response[0][1])
+    assert message['From'].addresses[0].addr_spec == 'postmaster@example.test'
+    assert message['To'].addresses[0].addr_spec == user
+    assert message['Auto-Submitted'] == 'auto-generated'
+    body = message.get_content()
+    assert 'stolen' in body and 'retired without being wiped' in body
+    assert 'temporary unencrypted copy' in body
+    keys = re.findall(r'(?m)^([A-Za-z0-9_-]{43})\r?$', body)
+    assert len(keys) == 1
+    return keys[0]
+
+
 threading.Thread(target=serve, daemon=True).start()
 deliver(other)
 deliver(user)
@@ -144,6 +166,7 @@ for _ in range(100):
 assert record.exists()
 with login(user, password) as client:
     assert snapshot(client) == original
+    secret = recovery_notice(client)
     assert b'Archive' in str(client.lsub()).encode()
     client.select('Archive')
     assert client.fetch('1', 'RFC822')[1][0][1] == large
@@ -160,12 +183,19 @@ deliver(other)
 with login(other, password) as client:
     assert client.select()[1] == [b'3']
 files = [f for f in (home / 'sealed/mail').rglob('*') if f.parent.name in ('cur', 'new')]
-assert len(files) == 4
+assert len(files) == 5
 assert all(f.read_bytes().startswith(b'CRYPTED\x03\x07') for f in files)
 assert all(b'secret text' not in f.read_bytes() for f in files)
 assert b'PRIVATE KEY' not in record.read_bytes()
 print('PASS offline encrypted delivery after restart, unselected account', flush=True)
-secret = manage('recovery-key', password, None)
+with login(user, password) as client:
+    assert recovery_notice(client) == secret, 'Resuming must reuse the same notice'
+for root in (home, record.parent, Path('/tmp/vmail/example.test/bob')):
+    for entry in root.rglob('*'):
+        if entry.is_file():
+            assert secret.encode() not in entry.read_bytes(), f'Plaintext recovery key in {entry.name}'
+assert secret.encode() not in Path('/tmp/log').read_bytes()
+print('PASS one encrypted recovery email, unchanged after resume, no key found in test files')
 new = 'different-test-password'
 manage('passwd', password, new, new)
 denied(password)
@@ -174,6 +204,8 @@ with login(user, new) as client:
     assert b'secret text' in snapshot(client)[1][1][0][1]
 reset = 'third-test-password'
 manage('recover', secret, reset, reset)
+assert 'recovery' not in json.loads(record.read_text())
+print('PASS recovered mailbox with the emailed key and consumed the recovery wrapper')
 denied(new)
 with closing(poplib.POP3('mail.example.test', timeout=10)) as client:
     client.user(user)

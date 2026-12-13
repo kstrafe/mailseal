@@ -2,16 +2,23 @@
   description = "Local integration tests for Dovecot and Roundcube add-ons";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-  outputs = { nixpkgs, ... }:
+  # Keep Rust updates independent of the Dovecot ABI and Roundcube version.
+  inputs.rustPkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs = { nixpkgs, rustPkgs, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       pilot = import ./dovecot/package.nix {
         inherit pkgs;
+        inherit (rustPkgs.legacyPackages.${system}) rustc;
         root = "/tmp/vmail";
         state = "/tmp/keys";
         socket = "/tmp/auth.sock";
-        accounts."alice@example.test".quota = "2G";
+        accounts."alice@example.test" = {
+          quota = "2G";
+          recoveryNotice = true;
+        };
       };
       tools = pkgs.linkFarm "mailserver-test-tools" {
         inherit (pilot) worker lua dovecot;

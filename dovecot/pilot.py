@@ -1,6 +1,7 @@
 """First-login Maildir sealing. Run with the virtual mailbox UID only."""
 import base64
 import contextlib
+from email.utils import formatdate
 import fcntl
 import getpass
 import json
@@ -14,6 +15,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import serialization as ser
@@ -111,6 +113,35 @@ def drain_lmtp():
             raise TimeoutError
 
 
+def encrypt_verified(plain, sealed, key):
+    fds = (plain.fileno(), sealed.fileno())
+    subprocess.run([cfg['seal'], *map(str, fds)], input=private(key),
+                   pass_fds=fds, check=True)
+    sealed.seek(0)
+    if sealed.read(9) != b'CRYPTED\x03\x07':
+        raise ValueError('Missing encrypted stream')
+
+
+def stage_recovery_notice(user, dest, key, data):
+    """Create the recovery wrapper and its one encrypted, local-only notice."""
+    secret = secrets.token_urlsafe(32).encode('ascii')
+    data['recovery'] = wrap(user, key, secret)
+    unwrap(user, data, secret, 'recovery')
+    message_id = secrets.token_hex(16)
+    # Stage within the unpublished Maildir. No SMTP, forwarding, Sieve or
+    # plaintext spool. Replaying publication reuses the same file and key.
+    new = dest / 'new'
+    path = new / f'{time.time_ns()}.{message_id}.mailseal'
+    with os.fdopen(os.memfd_create('notice'), 'w+b') as plain:
+        subprocess.run([cfg['notice'], user, formatdate(usegmt=True), message_id],
+                       input=secret, stdout=plain, check=True)
+        plain.seek(0)
+        with path.open('x+b') as sealed:
+            encrypt_verified(plain, sealed, key)
+            os.fsync(sealed.fileno())
+    sync_dir(new)
+
+
 def copy_maildir(src, dst, key):
     if src.is_symlink() or (src.exists() and not src.is_dir()):
         raise ValueError('Unexpected Maildir root')
@@ -137,12 +168,7 @@ def copy_maildir(src, dst, key):
                 raise ValueError('Unexpected Maildir file')
             if folder.name in ('cur', 'new'):
                 with before.open('rb') as plain, after.open('x+b') as sealed:
-                    fds = (plain.fileno(), sealed.fileno())
-                    subprocess.run([cfg['seal'], *map(str, fds)], input=private(key),
-                                   pass_fds=fds, check=True)
-                    sealed.seek(0)
-                    if sealed.read(9) != b'CRYPTED\x03\x07':
-                        raise ValueError('Missing encrypted stream')
+                    encrypt_verified(plain, sealed, key)
                     shutil.copystat(before, after)
                     os.fsync(sealed.fileno())
             elif name != 'dovecot.index.cache':
@@ -198,6 +224,8 @@ class Account:
             staging.mkdir()
             (staging / 'mail').mkdir()
             copy_maildir(self.source, staging / 'mail', key)
+            if self.options.get('recoveryNotice', False):
+                stage_recovery_notice(self.user, staging / 'mail', key, data)
             # The commit record is made durable before publishing. Recovery
             # can continue exactly this cutover without inventing a new key.
             save(staging / 'commit', data)

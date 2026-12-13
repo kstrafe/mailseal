@@ -1,0 +1,28 @@
+Your messages and attachments are now encrypted on the mail server.
+We checked the encrypted copies against the originals. You can keep using
+your usual mail app and password. Incoming messages are encrypted too.
+
+Please save the recovery key below now. Print it or use a password manager
+you can open without access to this email account. If you forget your
+password, you cannot open this message to retrieve the key. Losing both
+can mean losing access to your encrypted messages permanently.
+
+Keep this key private. Never forward this message or send the key to anyone.
+
+Recovery key
+{key}
+
+Once you have verified your saved copy, delete this email and empty the
+trash. If you replace or use the key, this copy will no longer work for
+the current mailbox.
+
+What this protects
+
+If a server disk is stolen or retired without being wiped, someone reading
+the encrypted files still needs the key to read their contents. Choose a
+strong, unique password to help protect your key.
+
+We still have a temporary unencrypted copy for migration checks. That copy
+remains readable until removed. Older backups, cached information and
+copies on your devices may also be readable. This protection does not stop
+someone who has access to your open mailbox or a compromised live server.
