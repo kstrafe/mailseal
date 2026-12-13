@@ -1,0 +1,244 @@
+mod admin;
+mod keys;
+mod maildir;
+use anyhow::{Context, Result, bail, ensure};
+use keys::{Record, Secret};
+use openssl::base64::encode_block;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::{io::FromRawFd, net::UnixStream},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use zeroize::Zeroizing;
+
+#[derive(Deserialize)]
+struct Options {
+    quota: Option<String>,
+    #[serde(default, rename = "recoveryNotice")]
+    recovery_notice: bool,
+}
+#[derive(Deserialize)]
+struct Config {
+    root: PathBuf,
+    state: PathBuf,
+    seal: PathBuf,
+    notice: PathBuf,
+    date: PathBuf,
+    accounts: HashMap<String, Options>,
+}
+struct Account<'a> {
+    user: &'a str,
+    opts: &'a Options,
+    cfg: &'a Config,
+    uid: u32,
+    home: PathBuf,
+    record: PathBuf,
+}
+
+fn save(path: &Path, value: &impl Serialize) -> Result<()> {
+    let temp = path.with_extension(format!("tmp.{}", std::process::id()));
+    let mut out = File::options().create_new(true).write(true).open(&temp)?;
+    let result = (|| -> Result<()> {
+        serde_json::to_writer(&mut out, value)?;
+        out.sync_all()?;
+        fs::rename(&temp, path)?;
+        File::open(path.parent().unwrap())?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}
+
+impl<'a> Account<'a> {
+    fn new(cfg: &'a Config, user: &'a str) -> Result<Self> {
+        let opts = cfg.accounts.get(user).context("unknown account")?;
+        let (name, domain) = user.split_once('@').context("invalid address")?;
+        for part in [name, domain] {
+            ensure!(
+                !part.is_empty()
+                    && !part.starts_with('.')
+                    && part
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"_+.-".contains(&c)),
+                "invalid address"
+            );
+        }
+        Ok(Self {
+            user,
+            opts,
+            cfg,
+            home: cfg.root.join(domain).join(name),
+            record: cfg.state.join(format!("{user}.json")),
+            uid: unsafe { libc::geteuid() },
+        })
+    }
+
+    fn lock(&self, shared: bool) -> Result<Option<File>> {
+        let f = File::options()
+            .create(true)
+            .append(true)
+            .open(self.record.with_extension("lock"))?;
+        match if shared {
+            f.try_lock_shared()
+        } else {
+            f.try_lock()
+        } {
+            Ok(()) => Ok(Some(f)),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+    fn load(&self) -> Result<Option<Record>> {
+        let sealed = self.home.join("sealed");
+        ensure!(
+            !sealed.join("commit").try_exists()?,
+            "interrupted publication"
+        );
+        if self.record.try_exists()? {
+            ensure!(
+                sealed.join("mail").is_dir() && !self.home.join("mail").try_exists()?,
+                "inconsistent cutover"
+            );
+            return Ok(Some(serde_json::from_slice(&fs::read(&self.record)?)?));
+        }
+        ensure!(
+            !sealed.try_exists()? && !self.home.join("mail.plain").try_exists()?,
+            "missing record"
+        );
+        Ok(None)
+    }
+    fn publish(&self, data: &Record) -> Result<()> {
+        let src = self.home.join("mail");
+        let dest = self.home.join("sealed");
+        if src.try_exists()? {
+            ensure!(
+                !self.home.join("mail.plain").try_exists()?,
+                "original already present"
+            );
+            fs::rename(src, self.home.join("mail.plain"))?;
+        }
+        File::open(&self.home)?.sync_all()?;
+        save(&self.record, data)?;
+        fs::remove_file(dest.join("commit"))?;
+        File::open(dest)?.sync_all()?;
+        Ok(())
+    }
+    fn progress(&self, stage: &str, done: u64, total: u64) -> Result<()> {
+        save(
+            &self.record.with_extension("progress"),
+            &serde_json::json!({"stage":stage,"done":done,"total":total}),
+        )
+    }
+}
+
+fn request(cfg: &Config, conn: &mut UnixStream) -> Result<()> {
+    let mut buf = Zeroizing::new(String::new());
+    BufReader::new(&*conn).take(8192).read_line(&mut buf)?;
+    let mut req = buf
+        .strip_suffix('\n')
+        .context("truncated request")?
+        .split(' ');
+    let a = Account::new(cfg, req.next().context("user")?)?;
+    let protocol = req.next().context("protocol")?;
+    let hex = req.next().context("password")?;
+    ensure!(
+        req.next().is_none() && hex.len() % 2 == 0 && hex.is_ascii(),
+        "invalid request"
+    );
+    let password: Secret = Zeroizing::new(
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+            .collect::<Result<Vec<_>, _>>()?,
+    );
+    let Some(_lock) = a.lock(a.record.try_exists()?)? else {
+        return Ok(writeln!(conn, "busy ")?);
+    };
+    let data = a.load()?;
+    let lookup = protocol == "lookup";
+    let login = matches!(protocol, "1imap" | "0imap" | "1pop3" | "0pop3");
+    let mut fields = Zeroizing::new(format!(
+        "home={} uid={} gid={}",
+        a.home.display(),
+        a.uid,
+        unsafe { libc::getegid() }
+    ));
+    if let Some(quota) = &a.opts.quota {
+        ensure!(
+            quota.bytes().all(|b| b.is_ascii_alphanumeric()),
+            "invalid quota"
+        );
+        fields.push_str(" quota/user/storage_size=");
+        fields.push_str(quota);
+    }
+    if let Some(data) = data {
+        fields.push_str(&format!(" mail_path={}/sealed/mail mail_plugins/mail_crypt=yes crypt_global_public_key_file=inline:{}",a.home.display(),data.public));
+        if !lookup {
+            let Some(key) = data.unlock(a.user, &password, false)? else {
+                return Ok(writeln!(conn, "bad ")?);
+            };
+            if !login {
+                return Ok(writeln!(conn, "ok ")?);
+            }
+            fields.push_str(" crypt_global_private_key=personal crypt_global_private_key/personal/crypt_private_key_file=inline:");
+            fields.push_str(&Zeroizing::new(encode_block(&Zeroizing::new(
+                key.private_key_to_pem_pkcs8()?,
+            ))));
+        }
+    } else if !lookup {
+        if !protocol.starts_with('1') || password.is_empty() {
+            return Ok(writeln!(conn, "bad ")?);
+        }
+        if !login {
+            return Ok(writeln!(conn, "ok ")?);
+        }
+        writeln!(conn, "migrate ")?;
+        if maildir::migrate(&a, &password).is_err() {
+            let _ = a.progress("paused", 0, 0);
+            eprintln!("Migration paused. Inspect the mailbox before retrying.");
+        } else {
+            a.progress("complete", 0, 0)?;
+        }
+        return Ok(());
+    }
+    writeln!(conn, "ok {}", &*fields)?;
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    unsafe {
+        libc::umask(0o077);
+        let limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        ensure!(
+            libc::setrlimit(libc::RLIMIT_CORE, &limit) == 0,
+            "cannot disable core dumps"
+        );
+    }
+    let args: Vec<_> = std::env::args().collect();
+    ensure!(args.len() >= 3, "missing configuration or command");
+    let cfg = serde_json::from_slice(&fs::read(&args[1])?)?;
+    match args[2].as_str() {
+        "serve" => {
+            // The socket unit passes a connected stream on standard input.
+            let mut conn = unsafe { UnixStream::from_raw_fd(0) };
+            conn.set_read_timeout(Some(Duration::from_secs(5)))?;
+            conn.set_write_timeout(Some(Duration::from_secs(5)))?;
+            if request(&cfg, &mut conn).is_err() {
+                let _ = writeln!(conn, "unavailable ");
+                eprintln!("Mailbox temporarily unavailable");
+            }
+            Ok(())
+        }
+        action if args.len() == 4 => admin::manage(&Account::new(&cfg, &args[3])?, action),
+        _ => bail!("expected a mailbox address"),
+    }
+}

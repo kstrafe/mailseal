@@ -11,7 +11,7 @@
       pkgs = nixpkgs.legacyPackages.${system};
       pilot = import ./dovecot/package.nix {
         inherit pkgs;
-        inherit (rustPkgs.legacyPackages.${system}) rustc;
+        rust = rustPkgs.legacyPackages.${system};
         root = "/tmp/vmail";
         state = "/tmp/keys";
         socket = "/tmp/auth.sock";
@@ -21,7 +21,7 @@
         });
       };
       tools = pkgs.linkFarm "mailserver-test-tools" {
-        inherit (pilot) worker lua dovecot;
+        inherit (pilot) worker reference lua dovecot;
         modules = pkgs.symlinkJoin {
           name = "test-plugins";
           paths = [

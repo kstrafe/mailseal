@@ -38,10 +38,22 @@ def serve():
             threading.Thread(target=child.wait, daemon=True).start()
 
 
-def manage(action, *answers):
+reference = os.environ['TOOLS'] + '/reference/bin/mail-pilot'
+
+
+def check_reference(password):
+    # Exercise the previous worker against a newly generated Rust key record.
+    client, server = socket.socketpair()
+    with client, server, subprocess.Popen([reference, 'serve'], stdin=server, **identity) as proc:
+        client.sendall(f'{user} 0imap {password.encode().hex()}\n'.encode())
+        assert b'crypt_global_private_key=personal' in client.recv(8192)
+        assert proc.wait(timeout=5) == 0
+
+
+def manage(action, *answers, tool=worker):
     master, slave = pty.openpty()
     try:
-        proc = subprocess.Popen([worker, action, user], stdin=slave, stderr=slave,
+        proc = subprocess.Popen([tool, action, user], stdin=slave, stderr=slave,
                                 stdout=slave, start_new_session=True, **identity)
         output = b''
         for answer in answers:
@@ -214,6 +226,13 @@ for root in (home, record.parent, Path('/tmp/vmail/example.test/bob')):
             assert secret.encode() not in entry.read_bytes(), f'Plaintext recovery key in {entry.name}'
 assert secret.encode() not in Path('/tmp/log').read_bytes()
 print('PASS one encrypted recovery email, unchanged after resume, no key found in test files')
+check_reference(password)
+legacy = 'legacy-written-password'
+manage('passwd', password, legacy, legacy, tool=reference)
+with login(user, legacy) as client:
+    assert recovery_notice(client) == secret
+print('PASS Python reads Rust key and Rust reads Python rewrap', flush=True)
+password = legacy
 new = 'different-test-password'
 manage('passwd', password, new, new)
 denied(password)
