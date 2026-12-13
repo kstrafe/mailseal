@@ -1,4 +1,5 @@
 """Run only in the disposable mail VM."""
+import hashlib
 import imaplib
 from pathlib import Path
 import smtplib
@@ -42,8 +43,35 @@ if sys.argv[1] == 'enroll':
             break
         time.sleep(.1)
 
+    # Oversized mail must be rejected locally without affecting enrollment.
+    with smtplib.LMTP('/tmp/lmtp', timeout=10) as delivery:
+        try:
+            body = b'Subject: over quota\r\n\r\n' + (b'x' * 800 + b'\r\n') * 800
+            delivery.sendmail('sender@example.test', [user], body)
+        except smtplib.SMTPRecipientsRefused as error:
+            code, reason = error.recipients[user]
+        except smtplib.SMTPDataError as error:
+            code, reason = error.smtp_code, error.smtp_error
+        else:
+            raise AssertionError('Over-quota delivery succeeded')
+        assert code in (452, 552) and b'quota' in reason.lower(), (code, reason)
+
 with Client('192.0.2.6') as client:
     client.login(user, password)
     assert client.select(readonly=True) == ('OK', [b'2'])
-    assert client.search(None, 'BODY', '"restore marker"')[1] == [b'1']
-    assert client.search(None, 'SUBJECT', '"save your recovery key"')[1] == [b'2']
+    for index, (query, marker) in enumerate([
+        (['BODY', '"restore marker"'], b'restore marker'),
+        (['SUBJECT', '"save your recovery key"'], b'Keep this key private'),
+    ]):
+        hits = client.search(None, *query)[1][0].split()
+        assert len(hits) == 1
+        status, response = client.fetch(hits[0], '(BODY.PEEK[])')
+        assert status == 'OK'
+        message = response[0][1]
+        assert marker in message
+        digest = hashlib.sha256(message).digest()
+        expected = Path(f'/root/message-{index}.sha256')
+        if sys.argv[1] == 'enroll':
+            expected.write_bytes(digest)
+        else:
+            assert expected.read_bytes() == digest, 'Message changed during restore'

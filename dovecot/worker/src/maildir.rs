@@ -76,13 +76,20 @@ fn notice(a: &Account, dest: &Path, data: &mut Record, key: &Key) -> Result<()> 
     cmd.args([a.user, std::str::from_utf8(&date.stdout)?.trim(), &id])
         .stdout(plain.try_clone()?);
     run(cmd, secret.as_bytes())?;
+    // The renderer emits CRLF throughout. Maildir's virtual (W) and
+    // unencrypted stream (S) sizes therefore match. LMTP must count this
+    // message before the first IMAP login, with only the public key.
+    let size = plain.metadata()?.len();
     plain.rewind()?;
     let new = dest.join("new");
     seal(
         a,
         key,
         &plain,
-        &new.join(format!("{}.{id}.mailseal", now.as_nanos())),
+        &new.join(format!(
+            "{}.{id}.mailseal,S={size},W={size}",
+            now.as_nanos()
+        )),
     )?;
     File::open(new)?.sync_all()?;
     Ok(())

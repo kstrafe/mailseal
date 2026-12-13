@@ -25,8 +25,8 @@
           fi
           exec ${program} "$@"
         '';
-        accounts = pkgs.lib.genAttrs [ "alice@example.test" "carol@family.test" ] (_: {
-          quota = "2G";
+        accounts = pkgs.lib.genAttrs [ "alice@example.test" "carol@family.test" ] (user: {
+          quota = if user == "alice@example.test" then "512K" else "2G";
           recoveryNotice = true;
         });
       };
