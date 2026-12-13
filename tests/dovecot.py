@@ -65,10 +65,10 @@ def check_reference(password):
         assert proc.wait(timeout=5) == 0
 
 
-def manage(action, *answers, tool=worker, expected=0):
+def manage(action, *answers, tool=worker, expected=0, arguments=()):
     master, slave = pty.openpty()
     try:
-        proc = subprocess.Popen([tool, action, user], stdin=slave, stderr=slave,
+        proc = subprocess.Popen([tool, action, user, *arguments], stdin=slave, stderr=slave,
                                 stdout=slave, start_new_session=True, **identity)
         output = b''
         for answer in answers:
@@ -309,6 +309,40 @@ for root in (home, record.parent, Path('/tmp/vmail/example.test/bob')):
             assert secret.encode() not in entry.read_bytes(), f'Plaintext recovery key in {entry.name}'
 assert secret.encode() not in Path('/tmp/log').read_bytes()
 print('PASS one encrypted recovery email, unchanged after resume, no key found in test files')
+# Use only a copied Maildir and key record. The exporter has no configured accounts.
+backup = Path('/tmp/recovery')
+backup.mkdir(mode=0o700)
+os.chown(backup, 5000, 5000)
+subprocess.run(['cp', '-r', home / 'sealed/mail', record, backup], check=True, **identity)
+exporter = os.environ['TOOLS'] + '/exporter/bin/mailseal-export'
+source = backup / 'mail'
+def export(mode, credential, dest, expected=0):
+    manage(mode, credential, tool=exporter, expected=expected,
+           arguments=(backup / record.name, source, backup / dest))
+    assert not list(backup.glob('.mailseal-export-*'))
+    assert (backup / dest).exists() == (expected == 0)
+
+
+export('recovery', 'incorrect', 'wrong', 1)
+export('recovery', secret, 'restored')
+export('password', password, 'second')
+restored = backup / 'restored'
+assert restored.stat().st_mode & 0o777 == 0o700
+messages = [f.relative_to(source) for f in source.rglob('*') if f.parent.name in ('cur','new')]
+assert len(messages) == 5 and any('Archive' in str(f) for f in messages)
+assert any(b'secret text' in (restored / f).read_bytes() for f in messages)
+assert any(secret.encode() in (restored / f).read_bytes() for f in messages)
+for f in messages:
+    assert (restored / f).stat().st_mode & 0o777 == 0o600
+    assert (restored / f).stat().st_mtime_ns == (source / f).stat().st_mtime_ns
+    assert (restored / f).read_bytes() == (backup / 'second' / f).read_bytes()
+with (source / messages[-1]).open('r+b') as damaged:
+    damaged.seek(-1, 2)
+    byte = damaged.read(1)[0]
+    damaged.seek(-1, 2)
+    damaged.write(bytes([byte ^ 1]))
+export('password', password, 'damaged', 1)
+print('PASS independent password and recovery exports, wrong key and corrupted message rejection')
 check_reference(password)
 legacy = 'legacy-written-password'
 manage('passwd', password, legacy, legacy, tool=reference)

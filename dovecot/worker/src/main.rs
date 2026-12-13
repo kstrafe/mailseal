@@ -1,6 +1,7 @@
 mod admin;
 mod keys;
 mod maildir;
+mod offline;
 mod watch;
 use anyhow::{Context, Result, bail, ensure};
 use keys::{Record, Secret};
@@ -243,6 +244,9 @@ fn main() -> Result<()> {
     }
     let args: Vec<_> = std::env::args().collect();
     ensure!(args.len() >= 3, "missing configuration or command");
+    if args[1] == "--offline-export" {
+        return offline::export(Path::new(&args[2]), &args[3..]);
+    }
     let cfg = serde_json::from_slice(&fs::read(&args[1])?)?;
     match args[2].as_str() {
         "serve" | "watch" => {

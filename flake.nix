@@ -36,7 +36,16 @@
           recoveryNotice = true;
         });
       };
+      standalone = import ./dovecot/package.nix {
+        inherit pkgs;
+        rust = rustPkgs.legacyPackages.${system};
+        accounts = {};
+        root = "";
+        state = "";
+        socket = "";
+      };
       tools = pkgs.linkFarm "mailserver-test-tools" {
+        inherit (standalone) exporter;
         inherit (pilot) worker reference binaries dovecot;
         modules = pkgs.symlinkJoin {
           name = "test-plugins";
@@ -84,6 +93,7 @@
       packages.${system} = {
         inherit test;
         default = test;
+        mailseal-export = standalone.exporter;
         stress = mkTest "stress";
         browser = mkTest "browser";
         vm = import ./vm.nix { inherit pkgs pilot tools; };

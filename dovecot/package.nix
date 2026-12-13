@@ -49,7 +49,10 @@ let
   reference = pkgs.writeShellScriptBin "mail-pilot" ''
     exec ${python}/bin/python3 -I ${./pilot.py} ${settings} "$@"
   '';
+  exporter = pkgs.writeShellScriptBin "mailseal-export" ''
+    exec ${binaries}/bin/mailseal-worker --offline-export ${seal} "$@"
+  '';
   worker = pkgs.writeShellScriptBin "mail-pilot" ''
     exec ${binaries}/bin/mailseal-worker ${settings} "$@"
   '';
-in { inherit dovecot worker reference lua seal python binaries; }
+in { inherit exporter dovecot worker reference lua seal python binaries; }

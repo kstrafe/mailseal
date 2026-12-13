@@ -9,7 +9,7 @@ impl Drop for Echo {
         }
     }
 }
-fn prompt(label: &str) -> Result<Zeroizing<String>> {
+pub(crate) fn prompt(label: &str) -> Result<Zeroizing<String>> {
     let mut settings = std::mem::MaybeUninit::uninit();
     ensure!(
         unsafe { libc::tcgetattr(0, settings.as_mut_ptr()) } == 0,

@@ -29,14 +29,36 @@ fn run(mut cmd: Command, input: &[u8]) -> Result<()> {
 }
 
 fn seal(a: &Account, key: &Key, input: &File, path: &Path) -> Result<()> {
-    let mut out = File::options()
+    transform(Path::new(&a.cfg.seal), key, input, path, false)
+}
+
+pub(crate) fn transform(
+    program: &Path,
+    key: &Key,
+    input: &File,
+    path: &Path,
+    decrypt: bool,
+) -> Result<()> {
+    use std::os::unix::fs::FileExt;
+    let mut magic = [0; 9];
+    if decrypt {
+        input.read_exact_at(&mut magic, 0)?;
+        ensure!(
+            &magic == b"CRYPTED\x03\x07",
+            "expected an encrypted message"
+        );
+    }
+    let out = File::options()
         .create_new(true)
         .read(true)
         .write(true)
         .open(path)?;
     let fds = [input.as_raw_fd(), out.as_raw_fd()];
-    let mut cmd = Command::new(&a.cfg.seal);
+    let mut cmd = Command::new(program);
     cmd.args(fds.map(|fd| fd.to_string()));
+    if decrypt {
+        cmd.arg("--decrypt");
+    }
     // SAFETY: only async-signal-safe fcntl operations between fork and exec.
     unsafe {
         cmd.pre_exec(move || {
@@ -49,10 +71,10 @@ fn seal(a: &Account, key: &Key, input: &File, path: &Path) -> Result<()> {
         });
     }
     run(cmd, &Zeroizing::new(key.private_key_to_pem_pkcs8()?))?;
-    out.rewind()?;
-    let mut magic = [0; 9];
-    out.read_exact(&mut magic)?;
-    ensure!(&magic == b"CRYPTED\x03\x07", "invalid encrypted file");
+    if !decrypt {
+        out.read_exact_at(&mut magic, 0)?;
+        ensure!(&magic == b"CRYPTED\x03\x07", "invalid encrypted file");
+    }
     out.set_modified(input.metadata()?.modified()?)?;
     out.sync_all()?;
     Ok(())

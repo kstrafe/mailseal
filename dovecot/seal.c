@@ -1,4 +1,4 @@
-// Encrypt one Maildir file through Dovecot's own stream implementation.
+// Encrypt or recover one Maildir file through Dovecot's own stream implementation.
 // stdin is a PKCS#8 key pipe. The other two descriptors are regular files.
 #include "lib.h"
 #include "dcrypt.h"
@@ -12,7 +12,8 @@
 
 int main(int argc, char **argv)
 {
-    if (argc != 3) return 1;
+    bool decrypt = argc == 4 && strcmp(argv[3], "--decrypt") == 0;
+    if (argc != 3 && !decrypt) return 1;
     int src = atoi(argv[1]), dst = atoi(argv[2]);
     char pem[4096] = {0};
     if (fread(pem, 1, sizeof pem, stdin) == sizeof pem || !feof(stdin)) return 1;
@@ -24,8 +25,28 @@ int main(int argc, char **argv)
     if (!dcrypt_initialize(NULL, NULL, &error) ||
         !dcrypt_key_load_private(&priv, pem, NULL, NULL, &error))
         i_fatal("Cannot load encryption key");
-    dcrypt_key_convert_private_to_public(priv, &pub);
+
     struct ostream *file = o_stream_create_fd_file(dst, 0, FALSE);
+    if (decrypt) {
+        struct istream *raw = i_stream_create_fd(src, 65536);
+        struct istream *in = i_stream_create_decrypt(raw, priv);
+        const unsigned char *data;
+        size_t len;
+        while (i_stream_read_data(in, &data, &len, 0) > 0) {
+            o_stream_nsend(file, data, len);
+            i_stream_skip(in, len);
+        }
+        // The authentication tag is only verified at the end of the stream.
+        if (in->stream_errno || !in->eof || o_stream_finish(file) <= 0)
+            i_fatal("Decryption failed");
+        i_stream_unref(&in);
+        i_stream_unref(&raw);
+        o_stream_unref(&file);
+        dcrypt_key_unref_private(&priv);
+        lib_deinit();
+        return 0;
+    }
+    dcrypt_key_convert_private_to_public(priv, &pub);
     struct ostream *out = o_stream_create_encrypt(file, "aes-256-gcm-sha256",
                                                   pub, IO_STREAM_ENC_INTEGRITY_AEAD);
     unsigned char buf[65536];

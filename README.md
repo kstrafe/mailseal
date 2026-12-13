@@ -204,3 +204,32 @@ configuration in staging. Test representative multi-gigabyte mailboxes,
 very large folders, backup consistency, suspended sessions and the actual
 storage backend before rollout. The stress test simulates elapsed time
 for ticket expiry. The VM restore provides no off-site backup.
+
+## Offline recovery
+
+On an isolated Linux machine, mount a consistent backup read-only. Have the
+wrapped JSON record and the matching `sealed/mail` Maildir available. Choose
+a private, encrypted volume with enough space for all the plaintext. Its
+parent directory must exist and the output directory must be new.
+
+```bash
+nix build --offline .#mailseal-export
+./result/bin/mailseal-export recovery alice@example.test \
+  /backup/keys/alice@example.test.json \
+  /backup/vmail/example.test/alice/sealed/mail /private/restored
+```
+
+Use `password` in place of `recovery` for the password valid at backup time.
+Type the credential at the hidden terminal prompt. The command runs without
+a mail service, network, passwd file or live configuration. It uses Dovecot's
+stream library to decrypt messages in each `cur` and `new`, preserving names,
+flags and modification times. It skips indexes, subscriptions and temporary
+files. This is a message export. Use a whole backup restore to retain IMAP
+UIDs and server metadata.
+
+The finished directory appears only after the streams verify. An interrupted
+process can leave a private `.mailseal-export-*` directory in the destination
+parent. Treat it and the entire export as sensitive plaintext, including
+any recovery notice. Verify counts and representative messages against an
+independent inventory. The tool cannot detect a missing message or a stale
+backup. Older backups remain usable with credentials valid for those copies.
