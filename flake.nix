@@ -58,6 +58,7 @@
       };
       apps.${system}.test = {
         type = "app";
+        meta.description = "Run the isolated Dovecot and Roundcube integration suite";
         program = "${test}/bin/test-mailserver";
       };
     };
