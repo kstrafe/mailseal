@@ -175,7 +175,8 @@ def webmail(action):
 
 carol = Path('/tmp/keys/carol@family.test.json')
 assert not carol.exists()
-webmail('enroll')
+from web import check_progress
+check_progress()
 for _ in range(100):
     if carol.exists():
         break

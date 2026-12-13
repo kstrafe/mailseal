@@ -32,3 +32,11 @@ REDIRECT_STATUS=200 REQUEST_METHOD=GET SCRIPT_FILENAME="$TESTS/roundcube.php" \
     "$TOOLS/php/bin/php-cgi" -d display_errors=1 > result || { cat result; exit 1; }
 cat result
 grep -q '^PASS: .*replay rejection' result
+# Serve the real login route on isolated loopback. PostgreSQL and the PHP
+# process are reaped with the test PID namespace, even on assertion failure.
+trap - EXIT
+ln -s "$TOOLS/roundcube/config/defaults.inc.php" defaults.inc.php
+ln -s "$TESTS/web-config.php" config.inc.php
+export ROUNDCUBE_CONFIG_DIR="$HOME"
+"$TOOLS/php/bin/php" -d session.save_path="$HOME" -S 127.0.0.1:8080 \
+    -t "$TOOLS/roundcube/public_html" "$TESTS/router.php" >web.log 2>&1 &

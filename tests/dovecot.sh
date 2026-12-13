@@ -87,7 +87,7 @@ userdb declarative {
 }
 CONF
 echo 'require ["fileinto", "mailbox"]; if header :is "Subject" "filter" { fileinto :create "Filtered"; }' >/tmp/test.sieve
-trap 'tail -35 /tmp/log' ERR
+trap 'tail -n 5 /tmp/pgtest/errors.log /tmp/pgtest/web.log || true; tail -10 /tmp/log' ERR
 for name in alice@example.test bob@example.test carol@family.test; do
   echo "$name:{PLAIN}synthetic-test-password::::::"
 done >/run/dovecot2/passwd

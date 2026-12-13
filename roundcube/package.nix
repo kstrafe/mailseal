@@ -1,5 +1,9 @@
 { pkgs }:
 pkgs.roundcube.withPlugins (plugins: [
+  (pkgs.runCommand "roundcube-mailseal" { } ''
+    mkdir -p $out/plugins
+    cp -r ${./mailseal} $out/plugins/mailseal
+  '')
   (plugins.persistent_login.overrideAttrs (old: {
     buildCommand = old.buildCommand + ''
       chmod u+w $out/plugins/persistent_login{,/persistent_login.php}

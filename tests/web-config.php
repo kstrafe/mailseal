@@ -1,0 +1,12 @@
+<?php
+$config['db_dsnw'] = 'pgsql://pgtest@unix(/tmp/pgtest)/postgres';
+$config['imap_host'] = 'mail.example.test:143';
+$config['imap_auth_type'] = 'PLAIN';
+$config['mailseal_socket'] = '/tmp/watch.sock';
+$config['plugins'] = ['mailseal'];
+$config['log_dir'] = '/tmp/pgtest/';
+$config['temp_dir'] = '/tmp/pgtest/';
+$config['des_key'] = file_get_contents('/tmp/pgtest/des_key');
+$config['session_storage'] = 'php';
+$config['ip_check'] = false;
+$config['log_driver'] = 'php';
