@@ -11,6 +11,7 @@ mount --bind /tmp/auth-modules "$auth"
 install -d -m700 -o5000 -g5000 /run/mailseal
 mkdir /run/dovecot2
 install -d -m700 -o5000 -g5000 /tmp/{keys,vmail}
+mount -t tmpfs -o size=128m,uid=5000,gid=5000,mode=0700 tmpfs /tmp/vmail
 sed "s|@tools@|$TOOLS|g" "$TESTS/dovecot.conf" >/tmp/dove.conf
 echo 'require ["fileinto", "mailbox"]; if header :is "Subject" "filter" { fileinto :create "Filtered"; }' >/tmp/test.sieve
 trap 'tail -n 5 /tmp/pgtest/errors.log /tmp/pgtest/web.log || true; tail -10 /tmp/log' ERR

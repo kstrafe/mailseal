@@ -205,6 +205,19 @@ with Path('/tmp/keys/alice@example.test.lock').open('a') as lock:
     except smtplib.SMTPRecipientsRefused as e:
         assert 400 <= e.recipients[user][0] < 500, e.recipients
     deliver(other)
+# Force the migration's free-space check to fail on a real small filesystem.
+subprocess.run(['mount', '-o', 'remount,size=16m', 'tmpfs', '/tmp/vmail'], check=True)
+assert 'UNAVAILABLE' in denied(password)
+progress = record.with_suffix('.progress')
+for _ in range(100):
+    if progress.exists() and json.loads(progress.read_bytes())['stage'] == 'paused':
+        break
+    time.sleep(.1)
+assert json.loads(progress.read_bytes())['stage'] == 'paused'
+assert not record.exists() and not (home / 'sealed').exists()
+assert (home / 'mail').is_dir() and not (home / 'mail.plain').exists()
+subprocess.run(['mount', '-o', 'remount,size=128m', 'tmpfs', '/tmp/vmail'], check=True)
+print('PASS low disk space pauses enrollment before cutover, original mailbox retained')
 assert 'UNAVAILABLE' in denied(password)
 for _ in range(100):
     if record.exists():
