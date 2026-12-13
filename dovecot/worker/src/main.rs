@@ -96,6 +96,16 @@ impl<'a> Account<'a> {
             Err(fs::TryLockError::Error(e)) => Err(e.into()),
         }
     }
+    // Shared by plaintext Dovecot users from mail_user creation to deinit.
+    // Use a distinct lock so ordinary authentication and LMTP still work.
+    fn exclude_sessions(&self) -> Result<File> {
+        let file = File::options()
+            .create(true)
+            .append(true)
+            .open(self.record.with_extension("sessions"))?;
+        file.try_lock().context("mailbox has active sessions")?;
+        Ok(file)
+    }
     fn load(&self) -> Result<Option<Record>> {
         let sealed = self.home.join("sealed");
         ensure!(
@@ -200,6 +210,7 @@ fn request(cfg: &Config, conn: &mut UnixStream) -> Result<()> {
         if !login {
             return Ok(writeln!(conn, "ok ")?);
         }
+        let _sessions = a.exclude_sessions()?;
         writeln!(conn, "migrate ")?;
         let result = maildir::migrate(&a, &password);
         let _ = a.finish();

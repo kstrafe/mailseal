@@ -118,13 +118,13 @@ def smtp(passwd):
     assert b'private_key' not in result.stdout
 
 
-def restart(old):
+def restart(old, new="dove"):
     subprocess.run(['dovecot', '-c', '/tmp/' + old + '.conf', 'stop'], check=True)
     for _ in range(100):
         if not Path('/run/dovecot2/master.pid').exists():
             break
         time.sleep(.05)
-    subprocess.run(['dovecot', '-c', '/tmp/dove.conf'], check=True)
+    subprocess.run(['dovecot', '-c', '/tmp/' + new + '.conf'], check=True)
 
 
 def snapshot(client):
@@ -163,7 +163,17 @@ with login(user, password) as client:
     client.subscribe('Archive')
     large = b'Subject: large\r\n\r\n' + b'a' * 150000 + b'\r\n'
     assert client.append('Archive', None, None, large)[0] == 'OK'
+    # Send the same verified request as a new auth worker while the
+    # existing session still has the original Maildir selected.
+    with socket.socket(socket.AF_UNIX) as request:
+        request.settimeout(5)
+        request.connect('/tmp/auth.sock')
+        request.sendall(f'{user} 1imap {password.encode().hex()}\n'.encode())
+        assert request.makefile().readline() == 'unavailable \n'
+    assert not record.exists() and not (home / 'sealed').exists()
+    assert client.noop()[0] == 'OK'
     original = snapshot(client)
+    print('PASS existing IMAP session blocks migration and remains usable')
 restart('plain')
 
 # The browser process has no read access to the private key directory.
@@ -301,6 +311,19 @@ with login(user, reset) as client:
 assert "BUG:" not in Path("/tmp/log").read_text()
 assert password not in Path('/tmp/log').read_text()
 assert b'PRIVATE KEY' not in Path('/tmp/log').read_bytes()
+# Reproduce a stale plaintext userdb lookup after cutover.
+restart('dove', 'plain')
+try:
+    with login(user, 'synthetic-test-password') as client:
+        client.select()
+except (imaplib.IMAP4.error, ConnectionError):
+    pass
+else:
+    raise AssertionError('Legacy session opened the original path')
+assert 'Mailbox unavailable during migration' in Path('/tmp/log').read_text()
+assert not (home / 'mail').exists()
+print('PASS stale plaintext configuration cannot reopen a sealed mailbox')
+restart('plain')
 record.unlink()
 try:
     deliver(user)

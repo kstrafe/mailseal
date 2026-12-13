@@ -28,6 +28,10 @@ let
     $CC -O2 -shared -fPIC -Wall -Werror -DHAVE_CONFIG_H -I${dovecot}/include/dovecot \
       dovecot/auth/module.c target/release/libmailseal_auth.a -ldl -lpthread -lm \
       -o $out/lib/libauthdb_mailseal.so
+    mkdir -p $out/modules
+    $CC -O2 -shared -fPIC -Wall -Werror -DHAVE_CONFIG_H -I${dovecot}/include/dovecot \
+      -DMAILSEAL_STATE=${pkgs.lib.escapeShellArg (builtins.toJSON state)} \
+      dovecot/auth/guard.c -o $out/modules/lib01_mailseal_guard_plugin.so
     cp target/release/mailseal-{notice,worker} $out/bin/
   '';
   settings = pkgs.writeText "mail-pilot.json" (builtins.toJSON {

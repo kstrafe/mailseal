@@ -71,6 +71,7 @@ pub fn manage(a: &Account, action: &str) -> Result<()> {
         busy()
     }
     if action == "resume" {
+        let _sessions = a.exclude_sessions()?;
         let data: Record = serde_json::from_slice(&fs::read(a.home.join("sealed/commit"))?)?;
         ensure!(
             a.home.join("sealed/mail").is_dir(),

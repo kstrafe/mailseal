@@ -35,6 +35,7 @@
         modules = pkgs.symlinkJoin {
           name = "test-plugins";
           paths = [
+            "${pilot.binaries}/modules"
             "${pilot.dovecot}/lib/dovecot/modules"
             "${pilot.dovecot.dovecot_pigeonhole}/lib/dovecot/modules"
           ];
