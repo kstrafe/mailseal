@@ -29,11 +29,11 @@ final class RoundcubeBrowserKey
 
         $config['des_key'] = self::derive($secret);
         $config['cipher_method'] = 'aes-256-gcm';
-        $config['dont_override'] = ['des_key', 'cipher_method'];
+        $config['dont_override'] = array_merge($config['dont_override'] ?? [], ['des_key', 'cipher_method', 'imap_host', 'mailseal_remember_seconds']);
     }
 
-    // Called after successful authentication and before persistent_login
-    // copies the encrypted session password into the remember-me table.
+    // Called after successful authentication and before mailseal_remember
+    // stores the encrypted credential in the remember-me table.
     public static function rotate(rcmail $app, int $expires): void
     {
         $pass = $app->decrypt($_SESSION['password']);

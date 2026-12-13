@@ -73,7 +73,7 @@ def check_progress():
                               user=5002, group=5002, extra_groups=[], stdout=subprocess.PIPE) as proc:
             assert proc.stdout.readline() == b'ready\n'
             gate.unlink()
-            assert proc.wait(timeout=20) == 0
+            assert proc.wait(timeout=36) == 0
     else:
         gate.unlink()
     for _ in range(60):

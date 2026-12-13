@@ -35,6 +35,7 @@ grep -q '^PASS: .*replay rejection' result
 # Serve the real login route on isolated loopback. PostgreSQL and the PHP
 # process are reaped with the test PID namespace, even on assertion failure.
 trap - EXIT
+psql -Xq -v ON_ERROR_STOP=1 -c "ALTER SEQUENCE users_seq RESTART WITH 10"
 ln -s "$TOOLS/roundcube/config/defaults.inc.php" defaults.inc.php
 ln -s "$TESTS/web-config.php" config.inc.php
 export ROUNDCUBE_CONFIG_DIR="$HOME"

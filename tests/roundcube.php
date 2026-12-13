@@ -38,6 +38,7 @@ class TestDatabase
         return $statement;
     }
     public function table_name($name) { return $name; }
+    public function affected_rows($result) { return $result->rowCount(); }
     public function now() { return 'CURRENT_TIMESTAMP'; }
     public function fetch_assoc($statement) { return $statement->fetch(PDO::FETCH_ASSOC); }
 }
@@ -62,13 +63,13 @@ class rcube_plugin
     public function load_config() {}
     public function add_hook($name, $callback) {}
 }
-require $package . '/plugins/persistent_login/persistent_login.php';
+require $package . '/plugins/mailseal_remember/mailseal_remember.php';
 
 function browserCookies()
 {
     $expires = 0;
     foreach (headers_list() as $header) {
-        if (!preg_match('/^Set-Cookie: (_pt|__Host-rc-key)=([^;]*)/i', $header, $matches)) {
+        if (!preg_match('/^Set-Cookie: (__Host-mailseal-remember|__Host-rc-key)=([^;]*)/i', $header, $matches)) {
             continue;
         }
         [, $name, $value] = $matches;
@@ -107,11 +108,11 @@ $_SERVER['REQUEST_METHOD'] = 'GET';
 $_SERVER['HTTPS'] = 'on';
 session_set_cookie_params(['path' => '/', 'secure' => true, 'httponly' => true]);
 $_COOKIE = $_POST = [];
-$plugin = new persistent_login();
+$plugin = new mailseal_remember();
 $plugin->init();
 $plugin->authenticate($credentials);
 $plugin->login_after([]);
-check(browserCookies() === 0 && !isset($_COOKIE['_pt']), 'No persistent cookies without opt-in');
+check(browserCookies() === 0 && !isset($_COOKIE['__Host-mailseal-remember']), 'No persistent cookies without opt-in');
 $key = '__Host-rc-key';
 check(strlen($_COOKIE[$key]) === 64, 'Missing session key');
 $session = $_COOKIE;
@@ -124,37 +125,40 @@ $_COOKIE = $session;
 $app->config = new TestConfig();
 check($app->decrypt($_SESSION['password']) === $password, 'Browser must reopen session');
 
-$_POST['_ifpl'] = '1';
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_POST['_mailseal_remember'] = '1';
 $plugin->login_after([]);
 $expires = browserCookies();
-$firstCookie = $_COOKIE['_pt'];
+$firstCookie = $_COOKIE['__Host-mailseal-remember'];
 $firstBrowser = $_COOKIE;
 check($firstBrowser[$key] !== $session[$key], 'Login must rotate browser secret');
 $app->config = new TestConfig();
 check(abs($expires - time() - 31536000) <= 2, 'Remember-me must last one year');
 $row = $db->fetch_assoc($db->query('SELECT * FROM persistent_login_tokens'));
 check($row['user_pass'] !== $password, 'Stored credentials must be encrypted');
-check($app->decrypt($row['user_pass']) === $password, 'Long passwords must survive storage');
-check(!str_contains($app->decrypt($firstCookie), $password), 'Cookie must contain only an authentication token');
+check(json_decode($app->decrypt($row['user_pass']), true)['pass'] === $password, 'Long passwords must survive storage');
+check(strlen($firstCookie) === 64 && $firstCookie !== $row['token'], 'Cookie must contain only an authentication token');
 
 // The complete server-side state, including the server key, is insufficient.
 check(!str_contains(serialize([$row, $_SESSION]), $firstBrowser[$key]), 'Secret stored server-side');
+$_SERVER['REQUEST_METHOD'] = 'GET';
 foreach ([null, 'broken', str_repeat('f', 64)] as $wrong) {
-    $_COOKIE = ['_pt' => $firstCookie, $key => $wrong];
+    $_COOKIE = ['__Host-mailseal-remember' => $firstCookie, $key => $wrong];
     $app->config = new TestConfig();
     check($app->decrypt($row['user_pass']) === false, 'Disk data opened remembered password');
+    $plugin->startup(['task' => 'login', 'action' => '']);
     $failed = $plugin->authenticate(['user' => '', 'pass' => '', 'host' => '']);
     browserCookies();
-    check(empty($failed['valid']) && !isset($_COOKIE['_pt']), 'Wrong browser accepted token');
+    check(empty($failed['valid']) && !isset($_COOKIE['__Host-mailseal-remember']), 'Wrong browser accepted token');
 }
 $_COOKIE = $firstBrowser;
 $app->config = new TestConfig();
 
 // Simulate a new browser session and ensure that automatic login rotates the token.
 $_POST = $_SESSION = [];
-$plugin = new persistent_login();
+$plugin = new mailseal_remember();
 $plugin->init();
-check($plugin->startup(['action' => ''])['action'] === 'login', 'Returning browser must authenticate');
+check($plugin->startup(['task' => 'login', 'action' => ''])['action'] === 'login', 'Returning browser must authenticate');
 $restored = $plugin->authenticate(['user' => '', 'pass' => '', 'host' => '']);
 check($restored['user'] === $credentials['user'] && $restored['pass'] === $password, 'Automatic login must restore credentials');
 check($restored['host'] === $credentials['host'], 'Automatic login must retain the TLS IMAP endpoint');
@@ -165,7 +169,7 @@ $expires = browserCookies();
 check($_COOKIE[$key] !== $firstBrowser[$key], 'Automatic login must rotate browser secret');
 $app->config = new TestConfig();
 check($app->decrypt($_SESSION['password']) === $password, 'Renewed browser must reopen session');
-check($_COOKIE['_pt'] !== $firstCookie, 'Automatic login must rotate the cookie');
+check($_COOKIE['__Host-mailseal-remember'] !== $firstCookie, 'Automatic login must rotate the cookie');
 check(abs($expires - time() - 31536000) <= 2, 'Automatic login must renew expiration');
 
 $plugin->logout_after([]);
@@ -174,18 +178,26 @@ check(!$_COOKIE, 'Logout must clear the persistent cookie');
 check(!$db->fetch_assoc($db->query('SELECT * FROM persistent_login_tokens')), 'Logout must revoke the token');
 
 // Expired and replayed tokens must fail closed.
-$_POST['_ifpl'] = '1';
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_POST['_mailseal_remember'] = '1';
+$app->config = new TestConfig();
+$plugin = new mailseal_remember();
+$_SESSION = ['password' => $app->encrypt($password)];
 $plugin->authenticate($credentials);
 $plugin->login_after([]);
 browserCookies();
 $db->query("UPDATE persistent_login_tokens SET expires = CURRENT_TIMESTAMP - INTERVAL '1 second'");
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$plugin->startup(['task' => 'login', 'action' => '']);
 $failed = $plugin->authenticate(['user' => '', 'pass' => '', 'host' => '']);
 browserCookies();
-check(empty($failed['valid']) && !isset($_COOKIE['_pt']), 'Expired token must not authenticate');
+check(empty($failed['valid']) && !isset($_COOKIE['__Host-mailseal-remember']), 'Expired token must not authenticate');
 $_COOKIE = $firstBrowser;
 $app->config = new TestConfig();
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$plugin->startup(['task' => 'login', 'action' => '']);
 $failed = $plugin->authenticate(['user' => '', 'pass' => '', 'host' => '']);
 browserCookies();
-check(empty($failed['valid']) && !isset($_COOKIE['_pt']), 'Consumed token must not authenticate');
+check(empty($failed['valid']) && !isset($_COOKIE['__Host-mailseal-remember']), 'Consumed token must not authenticate');
 
 echo "PASS: opt-in, encrypted storage, automatic login, renewal, rotation, logout, expiry, replay rejection\n";

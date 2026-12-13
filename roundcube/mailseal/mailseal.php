@@ -1,5 +1,5 @@
 <?php
-// Load after persistent_login so we see the authenticated form of the account.
+// Load after mailseal_remember so we see the authenticated form of the account.
 final class mailseal extends rcube_plugin
 {
     private ?array $attempt = null;

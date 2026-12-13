@@ -30,7 +30,7 @@ async function test() {
         req.pipe(upstream);
     });
     await new Promise(resolve => proxy.listen(8443, '127.0.0.1', resolve));
-    setTimeout(() => {console.error("Browser test timed out"); process.exit(1);}, 25000).unref();
+    setTimeout(() => {console.error("Browser test timed out"); process.exit(1);}, 41000).unref();
     const browser = await chromium.launch({
         args: ['--disable-dev-shm-usage', '--ignore-certificate-errors-spki-list=' + pin]});
     try {
@@ -53,6 +53,25 @@ async function test() {
         await page.getByRole('link', {name: 'Return to sign in'}).click();
         await page.locator('input[name=_user]').waitFor();
         assert.equal(submissions, 1);
+        await page.fill('input[name=_user]', 'carol@family.test');
+        await page.fill('input[name=_pass]', 'synthetic-test-password');
+        await page.evaluate(() => {
+            document.querySelector('input[name=_mailseal_remember]').checked = true;
+            document.querySelector('input[name=_pass]').form.submit();
+        });
+        await page.waitForURL(/_task=mail/);
+        const credentials = (await page.context().cookies()).filter(c => c.name.startsWith('__Host-'));
+        assert.equal(credentials.length, 2);
+        const fresh = await browser.newContext();
+        await fresh.addCookies(credentials);
+        const returning = await fresh.newPage();
+        await returning.goto('https://mail.example.test:8443/');
+        await returning.waitForURL(/_task=mail/, {timeout: 6000});
+        for (const old of credentials) {
+            const rotated = (await fresh.cookies()).find(c => c.name === old.name);
+            assert.ok(rotated && rotated.value !== old.value);
+        }
+        console.error('PASS opted-in HTTPS login and automatic login with both cookies rotated');
         console.error('PASS concurrent Chromium HTTPS login, mobile layout and automatic progress without resubmission');
     } finally {
         await browser.close();
