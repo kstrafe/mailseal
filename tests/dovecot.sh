@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $UID == 0 && -n ${TESTS:-} ]]
+# The auth loader uses a compiled-in module path. Overlay that directory
+# inside the private mount namespace only. Never write to the Nix store.
+auth="$TOOLS/dovecot/lib/dovecot/modules/auth"
+mkdir /tmp/auth-modules
+cp -a "$auth/." /tmp/auth-modules/
+ln -s "$TOOLS/binaries/lib/libauthdb_mailseal.so" /tmp/auth-modules/
+mount --bind /tmp/auth-modules "$auth"
 mkdir /run/dovecot2 /tmp/{keys,vmail}
 chown 5000:5000 /tmp/{keys,vmail}
 cat >/tmp/dove.conf <<CONF
@@ -49,8 +56,7 @@ service lmtp {
   }
 }
 passdb browser {
-  driver = lua
-  lua_file = $TOOLS/lua
+  driver = mailseal
   username_filter = alice@example.test carol@family.test
   use_worker = yes
   result_failure = return
@@ -65,8 +71,7 @@ userdb a_prefetch {
   driver = prefetch
 }
 userdb browser {
-  driver = lua
-  lua_file = $TOOLS/lua
+  driver = mailseal
   use_worker = yes
   result_internalfail = return
 }

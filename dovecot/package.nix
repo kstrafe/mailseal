@@ -1,4 +1,4 @@
-{ pkgs, rust ? pkgs, accounts, root, state, socket }:
+{ pkgs, rust ? pkgs, accounts, root, state, socket, passwd ? "/run/dovecot2/passwd" }:
 let
   dovecot = pkgs.dovecot.override { withLua = true; };
   python = pkgs.python3.withPackages (p: [ p.cryptography ]);
@@ -9,6 +9,9 @@ let
   binaries = pkgs.runCommandCC "mailseal" {
     nativeBuildInputs = [ rust.rustc rust.cargo rust.rustPlatform.cargoSetupHook pkgs.pkg-config ];
     buildInputs = [ pkgs.openssl ];
+    MAILSEAL_PASSWD = passwd;
+    MAILSEAL_SOCKET = socket;
+    MAILSEAL_USERS = builtins.concatStringsSep " " (builtins.attrNames accounts);
     cargoDeps = rust.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
   } ''
     mkdir -p source/dovecot
@@ -21,7 +24,10 @@ let
     cargoSetupPostUnpackHook
     cargo test --offline --locked --workspace -j 4
     cargo build --offline --locked --release --workspace -j 4
-    mkdir -p $out/bin
+    mkdir -p $out/bin $out/lib
+    $CC -O2 -shared -fPIC -Wall -Werror -DHAVE_CONFIG_H -I${dovecot}/include/dovecot \
+      dovecot/auth/module.c target/release/libmailseal_auth.a -ldl -lpthread -lm \
+      -o $out/lib/libauthdb_mailseal.so
     cp target/release/mailseal-{notice,worker} $out/bin/
   '';
   settings = pkgs.writeText "mail-pilot.json" (builtins.toJSON {

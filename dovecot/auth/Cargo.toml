@@ -6,3 +6,6 @@ publish = false
 
 [lib]
 crate-type = ["staticlib"]
+
+[dependencies]
+zeroize = "1"

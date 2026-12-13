@@ -21,7 +21,7 @@
         });
       };
       tools = pkgs.linkFarm "mailserver-test-tools" {
-        inherit (pilot) worker reference lua dovecot;
+        inherit (pilot) worker reference binaries dovecot;
         modules = pkgs.symlinkJoin {
           name = "test-plugins";
           paths = [
