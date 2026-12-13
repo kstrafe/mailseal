@@ -1,0 +1,33 @@
+--- persistent_login.php
++++ persistent_login.php
+@@ -151 +151,5 @@
+-				// set login data.
++				$password = $rcmail->decrypt($data['user_pass']);
++				if ($password === false) {
++					self::unset_persistent_cookie();
++					return $args;
++				}
+@@ -153 +157 @@
+-				$args['pass'] = $rcmail->decrypt($data['user_pass']);
++				$args['pass'] = $password;
+@@ -226,6 +230,4 @@
+-		// update the already existing cookie (because of expiration time).
+-		if (self::is_persistent_cookie_available()) {
+-			self::set_persistent_cookie();
+-		}
+-		// user just logged in by form and wants a cookie now.
+-		else if (rcube_utils::get_input_value('_ifpl', rcube_utils::INPUT_POST)) {
++		$remember = self::is_persistent_cookie_available()
++			|| rcube_utils::get_input_value('_ifpl', rcube_utils::INPUT_POST);
++		RoundcubeBrowserKey::rotate(rcmail::get_instance(), $remember ? time() + $this->cookie_expire_time : 0);
++		if ($remember) {
+@@ -263 +265 @@
+-		// delete the persistent token cookie.
++		RoundcubeBrowserKey::forget();
+@@ -299 +301,2 @@
+-		return rcmail::get_instance()->decrypt($_COOKIE[$this->cookie_name]);
++		$cookie = $_COOKIE[$this->cookie_name] ?? null;
++		return is_string($cookie) ? (rcmail::get_instance()->decrypt($cookie) ?: '') : '';
+@@ -383 +386 @@
+-		// remove the cookie.
++		unset($_COOKIE[$this->cookie_name]);
