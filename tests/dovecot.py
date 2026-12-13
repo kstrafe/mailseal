@@ -384,6 +384,23 @@ with login(user, reset) as client:
 assert "BUG:" not in Path("/tmp/log").read_text()
 assert password not in Path('/tmp/log').read_text()
 assert b'PRIVATE KEY' not in Path('/tmp/log').read_bytes()
+# IMAP clients request headers and previews even without opening a message.
+# Exercise adaptive cache decisions across connections, including new delivery.
+subject = b'private-subject-726f8e'
+body = b'private-preview-8fb3c5'
+with smtplib.LMTP('/tmp/lmtp') as delivery:
+    delivery.sendmail('sender@example.test', [user], b'Subject: ' + subject + b'\r\n\r\n' + body + b'\r\n')
+for _ in range(2):
+    with login(user, reset) as client:
+        client.select(readonly=True)
+        status, response = client.fetch('1:*', '(ENVELOPE PREVIEW BODY.PEEK[HEADER.FIELDS (SUBJECT)])')
+        data = repr(response).encode()
+        assert status == 'OK' and subject in data and body in data
+for path in (home / 'sealed').rglob('*'):
+    if path.is_file():
+        data = path.read_bytes()
+        assert subject not in data and body not in data, f'Unencrypted preview or header in {path.name}'
+print('PASS IMAP previews and headers remain readable without plaintext Maildir caches')
 # Reproduce a stale plaintext userdb lookup after cutover.
 restart('dove', 'plain')
 try:

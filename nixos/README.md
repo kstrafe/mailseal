@@ -126,3 +126,27 @@ Treat a stolen browser profile or a compromised live server as a separate
 risk. The browser supplies a secret that is absent from the server-side
 credential store. Both cookies together can sign in until expiration or
 revocation. Keep password logging off and check the deployed Fail2ban rules.
+
+## Upgrading an existing encrypted mailbox
+
+The sealed userdb reply disables Dovecot's adaptive message cache with
+`mail_never_cache_fields=*`. This covers both login and delivery.
+The guard rejects an encrypted session that lacks this setting. Reading
+headers and previews can require more disk I/O. Maildir filenames,
+message sizes, flags, folder names and UID metadata remain visible.
+
+A previous release could write subjects and previews to
+`dovecot.index.cache`. Changing the setting cannot erase existing files.
+During a maintenance window, drain sessions, stop all mailbox writers and
+inventory the affected sealed trees on a verified backup first. For example,
+run this read-only check against one restored account.
+
+```bash
+find /restore/example.test/alice/sealed/mail -type f -name 'dovecot.index.cache*' -print
+```
+
+Treat any hits as sensitive. With Dovecot stopped, quarantine the cache
+files on encrypted storage and validate the mailbox after reopening it
+with the new plugin. Preserve the UID lists, index logs and message files.
+Review snapshots and old backups separately. Search indexes and webmail
+caches maintained by other software are outside the plugin's control.

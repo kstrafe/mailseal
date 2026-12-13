@@ -58,6 +58,7 @@ static void guard_created(struct mail_user *user)
     if (user->userdb_fields != NULL &&
         str_array_find(user->userdb_fields, t_strconcat("mail_path=", sealed, "/mail", NULL))) {
         if (!str_array_find(user->userdb_fields, "mail_plugins/mail_crypt=yes") ||
+            !str_array_find(user->userdb_fields, "mail_never_cache_fields=*") ||
             access(record, R_OK) < 0 || !absent(t_strconcat(sealed, "/commit", NULL)))
             goto close_unavailable;
         i_close_fd(&fd);

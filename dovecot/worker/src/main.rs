@@ -196,6 +196,9 @@ fn request(cfg: &Config, conn: &mut UnixStream) -> Result<()> {
         fields.push_str(quota);
     }
     if let Some(data) = data {
+        // The stream plugin encrypts messages. IMAP ENVELOPE and PREVIEW
+        // otherwise persist plaintext in a separate adaptive index cache.
+        fields.push_str(" mail_never_cache_fields=*");
         fields.push_str(&format!(" mail_path={}/sealed/mail mail_plugins/mail_crypt=yes crypt_global_public_key_file=inline:{}",a.home.display(),data.public));
         if !lookup {
             let Some(key) = data.unlock(a.user, &password, false)? else {
