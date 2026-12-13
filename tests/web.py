@@ -1,5 +1,8 @@
 """Exercise Roundcube's real HTTP login, temporary session and progress hook."""
 import http.cookiejar
+import os
+from pathlib import Path
+import subprocess
 import re
 import time
 import urllib.parse
@@ -22,6 +25,8 @@ def check_progress():
         _task='login', _action='login', _token=token[1],
         _user='carol@family.test', _pass='synthetic-test-password',
     )).encode()
+    gate = Path('/tmp/hold-notice')
+    gate.touch()
     with client.open(site + '?_task=login', payload, timeout=15) as response:
         url = response.url
         page = response.read()
@@ -32,6 +37,23 @@ def check_progress():
         assert error.code == 403
     else:
         raise AssertionError('Another session could read progress')
+    for _ in range(20):
+        if b'1 of 1 messages verified' in page:
+            break
+        time.sleep(.1)
+        with client.open(url, timeout=5) as response:
+            page = response.read()
+    assert b'Encrypting your mailbox' in page and b'1 of 1 messages verified' in page
+    assert b'http-equiv="refresh"' in page
+    if os.environ.get('PLAYWRIGHT'):
+        # A second valid login must join the same migration.
+        with subprocess.Popen([os.environ['NODE'], os.environ['TESTS'] + '/browser.cjs'],
+                              user=5002, group=5002, extra_groups=[], stdout=subprocess.PIPE) as proc:
+            assert proc.stdout.readline() == b'ready\n'
+            gate.unlink()
+            assert proc.wait(timeout=20) == 0
+    else:
+        gate.unlink()
     for _ in range(60):
         assert b'synthetic-test-password' not in page and b'ticket' not in page
         if b'Your mailbox is ready' in page:

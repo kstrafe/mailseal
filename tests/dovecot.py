@@ -167,9 +167,9 @@ with login(user, password) as client:
 restart('plain')
 
 # The browser process has no read access to the private key directory.
-def webmail(action):
+def webmail():
     subprocess.run([os.environ['TOOLS'] + '/php/bin/php',
-                    os.environ['TESTS'] + '/roundcube-imap.php', action],
+                    os.environ['TESTS'] + '/roundcube-imap.php'],
                    user=5001, group=5001, extra_groups=[], check=True, timeout=20)
 
 
@@ -182,9 +182,9 @@ for _ in range(100):
         break
     time.sleep(.1)
 assert carol.exists(), 'First Roundcube IMAP login did not enroll Carol'
-webmail('read')
+webmail()
 smtp(password)
-# Before enrollment the Lua userdb must also authorize the LMTP worker.
+# Before enrollment the native userdb must also authorize the LMTP worker.
 with smtplib.LMTP("/tmp/lmtp", timeout=10) as client:
     client.ehlo()
     assert client.mail("sender@example.test")[0] == 250

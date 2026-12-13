@@ -11,6 +11,7 @@ cat >/etc/passwd <<'PASSWD'
 root:x:0:0::/tmp:/bin/false
 pilotmail:x:5000:5000::/tmp/vmail:/bin/false
 pgtest:x:5001:5001::/tmp/pgtest:/bin/false
+browser:x:5002:5002::/tmp:/bin/false
 nobody:x:65534:65534::/tmp:/bin/false
 PASSWD
 cat >/etc/group <<'GROUP'

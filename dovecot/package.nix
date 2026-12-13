@@ -1,4 +1,4 @@
-{ pkgs, rust ? pkgs, accounts, root, state, socket, passwd ? "/run/dovecot2/passwd" }:
+{ pkgs, rust ? pkgs, accounts, root, state, socket, passwd ? "/run/dovecot2/passwd", wrapSeal ? (program: program) }:
 let
   dovecot = pkgs.dovecot.override { withLua = true; };
   python = pkgs.python3.withPackages (p: [ p.cryptography ]);
@@ -33,7 +33,7 @@ let
   settings = pkgs.writeText "mail-pilot.json" (builtins.toJSON {
     inherit root state socket accounts;
     runtime = "/run/mailseal";
-    seal = toString seal;
+    seal = toString (wrapSeal seal);
     notice = "${binaries}/bin/mailseal-notice";
     date = "${pkgs.coreutils}/bin/date";
   });

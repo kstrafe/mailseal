@@ -15,6 +15,16 @@
         root = "/tmp/vmail";
         state = "/tmp/keys";
         socket = "/tmp/auth.sock";
+        # Hold the fixture at a real progress boundary on request.
+        wrapSeal = program: pkgs.writeShellScript "test-seal" ''
+          if [[ -e /tmp/hold-notice && $(${pkgs.coreutils}/bin/readlink "/proc/self/fd/$1") == *memfd:mailseal* ]]; then
+            for i in {1..900}; do
+              [[ -e /tmp/hold-notice ]] || break
+              ${pkgs.coreutils}/bin/sleep 0.05
+            done
+          fi
+          exec ${program} "$@"
+        '';
         accounts = pkgs.lib.genAttrs [ "alice@example.test" "carol@family.test" ] (_: {
           quota = "2G";
           recoveryNotice = true;
@@ -34,9 +44,16 @@
         postgres = pkgs.postgresql_15;
       };
       path = pkgs.lib.makeBinPath (with pkgs; [
-        bash coreutils diffutils gnugrep gnused util-linux iproute2 dnsmasq dnsutils python3
+        bash coreutils diffutils gnugrep gnused util-linux iproute2 dnsmasq dnsutils python3 openssl
       ]);
-      test = pkgs.writeShellScriptBin "test-mailserver" ''
+      test = mkTest false;
+      browsers = pkgs.playwright-driver.selectBrowsers {
+        withChromium = false;
+        withWebkit = false;
+        withFirefox = false;
+        withFfmpeg = false;
+      };
+      mkTest = browser: pkgs.writeShellScriptBin "test-mailserver" ''
         set -eu
         if [[ $UID == 0 ]]; then
           echo 'Run as an unprivileged user with subordinate UID and GID mappings.' >&2
@@ -47,7 +64,10 @@
         exec ${pkgs.util-linux}/bin/unshare --map-auto --map-root-user \
           --mount --propagation private --net --uts --pid --fork --kill-child --mount-proc \
           ${pkgs.coreutils}/bin/env -i PATH=${path} HOME=/tmp LC_ALL=C \
-          TOOLS=${tools} TESTS=${./tests} BROWSER_KEY=${./roundcube/browser-key.php} \
+          ${pkgs.lib.optionalString browser ''
+            BROWSER_FONTS=${pkgs.dejavu_fonts}/share/fonts PLAYWRIGHT_BROWSERS_PATH=${browsers} \
+            NODE=${pkgs.nodejs}/bin/node PLAYWRIGHT=${pkgs.playwright-driver} \
+          ''}TOOLS=${tools} TESTS=${./tests} BROWSER_KEY=${./roundcube/browser-key.php} \
           SCHEMA=${./roundcube/schema.sql} UPGRADE=${./roundcube/upgrade-browser-key.sh} \
           ${pkgs.bash}/bin/bash ${./tests}/run.sh
       '';
@@ -55,11 +75,19 @@
       packages.${system} = {
         inherit test;
         default = test;
+        browser = mkTest true;
       };
-      apps.${system}.test = {
-        type = "app";
-        meta.description = "Run the isolated Dovecot and Roundcube integration suite";
-        program = "${test}/bin/test-mailserver";
+      apps.${system} = {
+        browser = {
+          type = "app";
+          meta.description = "Run Roundcube login and progress tests with Chromium over HTTPS";
+          program = "${mkTest true}/bin/test-mailserver";
+        };
+        test = {
+          type = "app";
+          meta.description = "Run the isolated Dovecot and Roundcube integration suite";
+          program = "${test}/bin/test-mailserver";
+        };
       };
     };
 }
