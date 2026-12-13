@@ -15,8 +15,10 @@ through NixOS commit `7bd8548`.
   resulting messages with its upstream mail_crypt plugin. The original
   Python worker and Lua adapter remain as compatibility references.
 - `roundcube/mailseal/` provides the migration progress plugin. The separate
-  browser-key helper, persistent_login patch and database upgrade protect
-  remembered logins. Neither project requires an upstream fork.
+  `roundcube/mailseal_remember/` plugin uses a browser key configured
+  before session startup. Both plugins run on unmodified Roundcube.
+- `nixos/module.nix` exports an opt-in NixOS module. See the
+  [staging guide](nixos/README.md) and the [offline exporter](#offline-recovery).
 
 These experimental components are for local testing. Do not run the upgrade
 script on an existing database. It clears remembered logins and sessions.
@@ -103,14 +105,19 @@ The VM uses its own hosts entry and a separate IMAPS test certificate.
   changes the password and uses the emailed key to recover the mailbox.
   It checks key consumption, POP3, Sieve, cleanup, and refusal to deliver
   into a mailbox with a missing key.
-- A separate PHP test uses the patched persistent_login plugin, Roundcube
+- A separate PHP test uses the Mailseal remembered-login plugin, Roundcube
   crypto helpers, a disposable PostgreSQL database and simulated browser
   cookies. It tests upgrade, renewal, rotation, replay, expiry and logout.
+  Chromium signs in again with just the two host cookies over HTTPS and
+  verifies that both rotate. The export test decrypts copied backups with
+  both credentials and rejects a wrong recovery key and a damaged message.
 - The Python reference reads a Rust key record and changes its password.
   The Rust worker opens that record and Dovecot reads the same mailbox.
   Nix runs the Rust workspace tests when building the binaries.
-- The VM runs systemd socket activation and a real Fail2ban Dovecot jail.
-  Two source addresses exercise bad credentials and the temporary migration
+- The VM imports the NixOS module and runs a real Fail2ban Dovecot jail.
+  It checks the Roundcube form through Nginx and PHP-FPM over HTTPS, the
+  token table, and access to the progress and authentication sockets. A
+  staged account signs in without migrating. Two source addresses exercise bad credentials and the temporary migration
   response. LMTP rejects oversized mail before the first successful login
   with a strict 512 KiB quota and zero grace. A Postfix alias forwards a
   control message to a local Maildir. The test checks the forwarded inbox
@@ -198,7 +205,7 @@ window. A new migration, Rust password change or recovery revokes the old
 ticket. Closing the page leaves migration running. Sign in again after
 completion.
 
-The VM runs a real Dovecot jail. The Roundcube test exercises the filter
+The VM runs a real Dovecot jail. The separate Roundcube test exercises the filter
 against file logs, so still validate the deployed journal format and jail
 configuration in staging. Test representative multi-gigabyte mailboxes,
 very large folders, backup consistency, suspended sessions and the actual
