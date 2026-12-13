@@ -51,13 +51,13 @@ service lmtp {
 passdb browser {
   driver = lua
   lua_file = $TOOLS/lua
-  username_filter = alice@example.test
+  username_filter = alice@example.test carol@family.test
   use_worker = yes
   result_failure = return
   result_internalfail = return
 }
 passdb declarative {
-  username_filter = !alice@example.test
+  username_filter = !alice@example.test !carol@family.test
   driver = passwd-file
   passwd_file_path = /run/dovecot2/passwd
 }
@@ -82,8 +82,8 @@ userdb declarative {
 CONF
 echo 'require ["fileinto", "mailbox"]; if header :is "Subject" "filter" { fileinto :create "Filtered"; }' >/tmp/test.sieve
 trap 'tail -35 /tmp/log' ERR
-for name in alice bob; do
-  echo "$name@example.test:{PLAIN}synthetic-test-password::::::"
+for name in alice@example.test bob@example.test carol@family.test; do
+  echo "$name:{PLAIN}synthetic-test-password::::::"
 done >/run/dovecot2/passwd
 sed -e "/^passdb browser {/,/^}/d" -e "/^userdb browser {/,/^}/d" -e "/username_filter/d" /tmp/dove.conf >/tmp/plain.conf
 dovecot -c /tmp/plain.conf

@@ -15,10 +15,10 @@
         root = "/tmp/vmail";
         state = "/tmp/keys";
         socket = "/tmp/auth.sock";
-        accounts."alice@example.test" = {
+        accounts = pkgs.lib.genAttrs [ "alice@example.test" "carol@family.test" ] (_: {
           quota = "2G";
           recoveryNotice = true;
-        };
+        });
       };
       tools = pkgs.linkFarm "mailserver-test-tools" {
         inherit (pilot) worker lua dovecot;

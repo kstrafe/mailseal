@@ -126,6 +126,7 @@ def recovery_notice(client):
 
 threading.Thread(target=serve, daemon=True).start()
 deliver(other)
+deliver('carol@family.test')
 deliver(user)
 with login(user, password) as client:
     client.select()
@@ -136,6 +137,23 @@ with login(user, password) as client:
     assert client.append('Archive', None, None, large)[0] == 'OK'
     original = snapshot(client)
 restart('plain')
+
+# The browser process has no read access to the private key directory.
+def webmail(action):
+    subprocess.run([os.environ['TOOLS'] + '/php/bin/php',
+                    os.environ['TESTS'] + '/roundcube-imap.php', action],
+                   user=5001, group=5001, extra_groups=[], check=True, timeout=20)
+
+
+carol = Path('/tmp/keys/carol@family.test.json')
+assert not carol.exists()
+webmail('enroll')
+for _ in range(100):
+    if carol.exists():
+        break
+    time.sleep(.1)
+assert carol.exists(), 'First Roundcube IMAP login did not enroll Carol'
+webmail('read')
 smtp(password)
 # Before enrollment the Lua userdb must also authorize the LMTP worker.
 with smtplib.LMTP("/tmp/lmtp", timeout=10) as client:
