@@ -1,0 +1,201 @@
+"""Real Dovecot, dummy accounts, an isolated loopback and tmpfs (no VM)."""
+from contextlib import closing
+import fcntl
+import imaplib
+import os
+from pathlib import Path
+import poplib
+import pty
+import select
+import smtplib
+import socket
+import subprocess
+import threading
+import time
+
+worker = os.environ['TOOLS'] + '/worker/bin/mail-pilot'
+user = 'alice@example.test'
+other = 'bob@example.test'
+password = 'synthetic-test-password'
+home = Path('/tmp/vmail/example.test/alice')
+record = Path('/tmp/keys/alice@example.test.json')
+identity = dict(user=5000, group=5000, extra_groups=[])
+listener = socket.socket(socket.AF_UNIX)
+listener.bind('/tmp/auth.sock')
+listener.listen()
+
+
+def serve():
+    # Emulate systemd Accept=yes, with one unprivileged process per connection.
+    while True:
+        conn, _ = listener.accept()
+        with conn:
+            child = subprocess.Popen([worker, 'serve'], stdin=conn, **identity)
+            threading.Thread(target=child.wait, daemon=True).start()
+
+
+def manage(action, *answers):
+    master, slave = pty.openpty()
+    try:
+        proc = subprocess.Popen([worker, action, user], stdin=slave, stderr=slave,
+                                stdout=slave, start_new_session=True, **identity)
+        output = b''
+        for answer in answers:
+            while not output.endswith(b': '):
+                assert select.select([master], [], [], 5)[0], 'Missing CLI prompt'
+                output += os.read(master, 4096)
+            if answer is None:
+                secret = output.split(b'offline: ')[1].split()[0].decode()
+                answer = secret
+            os.write(master, answer.encode() + b'\n')
+            output = b''
+        assert proc.wait(timeout=10) == 0, action
+        if action == 'recovery-key':
+            return secret
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def deliver(to):
+    with smtplib.LMTP('/tmp/lmtp', timeout=10) as client:
+        client.sendmail('sender@example.test', [to], b'Subject: pilot\r\n\r\nsecret text\r\n')
+
+
+def login(name, passwd):
+    client = imaplib.IMAP4('mail.example.test', timeout=15)
+    try:
+        client.login(name, passwd)
+    except imaplib.IMAP4.error:
+        client.shutdown()
+        raise
+    return client
+
+
+def denied(passwd):
+    try:
+        login(user, passwd)
+    except imaplib.IMAP4.error as e:
+        return str(e)
+    raise AssertionError('Unexpected access')
+
+
+def smtp(passwd):
+    result = subprocess.run(['doveadm', '-c', '/tmp/dove.conf', 'auth', 'test',
+                             '-x', 'service=smtp', user, passwd], capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert b'private_key' not in result.stdout
+
+
+def restart(old):
+    subprocess.run(['dovecot', '-c', '/tmp/' + old + '.conf', 'stop'], check=True)
+    for _ in range(100):
+        if not Path('/run/dovecot2/master.pid').exists():
+            break
+        time.sleep(.05)
+    subprocess.run(['dovecot', '-c', '/tmp/dove.conf'], check=True)
+
+
+def snapshot(client):
+    client.select('INBOX', readonly=True)
+    uidvalidity = client.response('UIDVALIDITY')
+    return uidvalidity, client.fetch('1', '(UID FLAGS INTERNALDATE RFC822)')
+
+
+threading.Thread(target=serve, daemon=True).start()
+deliver(other)
+deliver(user)
+with login(user, password) as client:
+    client.select()
+    client.store('1', '+FLAGS', r'(\Flagged)')
+    client.create('Archive')
+    client.subscribe('Archive')
+    large = b'Subject: large\r\n\r\n' + b'a' * 150000 + b'\r\n'
+    assert client.append('Archive', None, None, large)[0] == 'OK'
+    original = snapshot(client)
+restart('plain')
+smtp(password)
+# Before enrollment the Lua userdb must also authorize the LMTP worker.
+with smtplib.LMTP("/tmp/lmtp", timeout=10) as client:
+    client.ehlo()
+    assert client.mail("sender@example.test")[0] == 250
+    assert client.rcpt(user)[0] == 250
+denied('incorrect')
+assert not record.exists()
+with Path('/tmp/keys/alice@example.test.lock').open('a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_SH)
+    status = subprocess.run([worker, 'status', user], capture_output=True, **identity)
+    assert status.returncode == 0 and b'pending' in status.stdout
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    status = subprocess.run([worker, 'status', user], capture_output=True, **identity)
+    assert status.returncode == os.EX_TEMPFAIL and b'busy' in status.stderr
+    assert b'Traceback' not in status.stderr
+    try:
+        deliver(user)
+        raise AssertionError('Delivery bypassed migration lock')
+    except smtplib.SMTPRecipientsRefused as e:
+        assert 400 <= e.recipients[user][0] < 500, e.recipients
+    deliver(other)
+assert 'UNAVAILABLE' in denied(password)
+for _ in range(100):
+    if record.exists():
+        break
+    time.sleep(.1)
+assert record.exists()
+with login(user, password) as client:
+    assert snapshot(client) == original
+    assert b'Archive' in str(client.lsub()).encode()
+    client.select('Archive')
+    assert client.fetch('1', 'RFC822')[1][0][1] == large
+    assert client.append('INBOX', None, None, b'Subject: appended\r\n\r\nsecret text\r\n')[0] == 'OK'
+print('PASS migration, folders, UID, flags, contents, lock and failed login', flush=True)
+# Simulate a crash between publishing the mailbox and removing its journal.
+(home / 'sealed/commit').write_bytes(record.read_bytes())
+record.unlink()
+assert 'UNAVAILABLE' in denied(password)
+manage('resume', password)
+restart('dove')
+deliver(user)
+deliver(other)
+with login(other, password) as client:
+    assert client.select()[1] == [b'3']
+files = [f for f in (home / 'sealed/mail').rglob('*') if f.parent.name in ('cur', 'new')]
+assert len(files) == 4
+assert all(f.read_bytes().startswith(b'CRYPTED\x03\x07') for f in files)
+assert all(b'secret text' not in f.read_bytes() for f in files)
+assert b'PRIVATE KEY' not in record.read_bytes()
+print('PASS offline encrypted delivery after restart, unselected account', flush=True)
+secret = manage('recovery-key', password, None)
+new = 'different-test-password'
+manage('passwd', password, new, new)
+denied(password)
+smtp(new)
+with login(user, new) as client:
+    assert b'secret text' in snapshot(client)[1][1][0][1]
+reset = 'third-test-password'
+manage('recover', secret, reset, reset)
+denied(new)
+with closing(poplib.POP3('mail.example.test', timeout=10)) as client:
+    client.user(user)
+    client.pass_(reset)
+    assert b'secret text' in client.retr(1)[1]
+    client.quit()
+secret = manage('recovery-key', reset, None)
+manage('finalize', reset, secret, user)
+assert not (home / 'mail.plain').exists()
+with smtplib.LMTP("/tmp/lmtp") as client:
+    client.sendmail("sender@example.test", [user], b"Subject: filter\r\n\r\nfiltered message\r\n")
+with login(user, reset) as client:
+    assert client.select("Filtered")[0] == "OK"
+    assert b"filtered message" in client.fetch("1", "RFC822")[1][0][1]
+assert "BUG:" not in Path("/tmp/log").read_text()
+assert password not in Path('/tmp/log').read_text()
+assert b'PRIVATE KEY' not in Path('/tmp/log').read_bytes()
+record.unlink()
+try:
+    deliver(user)
+    raise AssertionError('Missing key silently enabled plaintext writes')
+except smtplib.SMTPRecipientsRefused as e:
+    assert 400 <= e.recipients[user][0] < 500
+assert not (home / 'mail').exists()
+print('PASS password change, recovery, POP3 retrieval and cleanup')

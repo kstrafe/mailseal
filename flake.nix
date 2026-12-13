@@ -1,0 +1,57 @@
+{
+  description = "Local integration tests for Dovecot and Roundcube add-ons";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs = { nixpkgs, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+      pilot = import ./dovecot/package.nix {
+        inherit pkgs;
+        root = "/tmp/vmail";
+        state = "/tmp/keys";
+        socket = "/tmp/auth.sock";
+        accounts."alice@example.test".quota = "2G";
+      };
+      tools = pkgs.linkFarm "mailserver-test-tools" {
+        inherit (pilot) worker lua dovecot;
+        modules = pkgs.symlinkJoin {
+          name = "test-plugins";
+          paths = [
+            "${pilot.dovecot}/lib/dovecot/modules"
+            "${pilot.dovecot.dovecot_pigeonhole}/lib/dovecot/modules"
+          ];
+        };
+        roundcube = import ./roundcube/package.nix { inherit pkgs; };
+        php = pkgs.php85.withExtensions ({ enabled, all }: [ all.pspell ] ++ enabled);
+        postgres = pkgs.postgresql_15;
+      };
+      path = pkgs.lib.makeBinPath (with pkgs; [
+        bash coreutils gnugrep gnused util-linux iproute2 dnsmasq dnsutils python3
+      ]);
+      test = pkgs.writeShellScriptBin "test-mailserver" ''
+        set -eu
+        if [[ $UID == 0 ]]; then
+          echo 'Run as an unprivileged user with subordinate UID and GID mappings.' >&2
+          exit 1
+        fi
+        # Map the caller to root only inside the namespace. newuidmap and
+        # newgidmap must come from the host before we clear the environment.
+        exec ${pkgs.util-linux}/bin/unshare --map-auto --map-root-user \
+          --mount --propagation private --net --uts --pid --fork --kill-child --mount-proc \
+          ${pkgs.coreutils}/bin/env -i PATH=${path} HOME=/tmp LC_ALL=C \
+          TOOLS=${tools} TESTS=${./tests} BROWSER_KEY=${./roundcube/browser-key.php} \
+          UPGRADE=${./roundcube/upgrade-browser-key.sh} \
+          ${pkgs.bash}/bin/bash ${./tests}/run.sh
+      '';
+    in {
+      packages.${system} = {
+        inherit test;
+        default = test;
+      };
+      apps.${system}.test = {
+        type = "app";
+        program = "${test}/bin/test-mailserver";
+      };
+    };
+}

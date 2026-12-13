@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $UID == 0 && -n ${TESTS:-} ]]
+mkdir /run/dovecot2 /tmp/{keys,vmail}
+chown 5000:5000 /tmp/{keys,vmail}
+cat >/tmp/dove.conf <<CONF
+dovecot_config_version = 2.4.4
+dovecot_storage_version = 2.3.21.1
+base_dir = /run/dovecot2
+state_dir = /tmp/state
+default_internal_user = nobody
+default_login_user = nobody
+default_internal_group = nogroup
+log_path = /tmp/log
+ssl = no
+listen = 127.0.0.1
+protocols = imap pop3 lmtp
+mail_uid = 5000
+mail_gid = 5000
+mail_driver = maildir
+mail_path = ~/mail
+mail_plugin_dir = $TOOLS/modules
+mail_plugins {
+  quota = yes
+}
+quota user {
+  driver = count
+}
+sieve_script default {
+  type = default
+  path = /tmp/test.sieve
+}
+protocol lmtp {
+  mail_plugins {
+    sieve = yes
+  }
+}
+protocol imap {
+  mail_plugins {
+    imap_quota = yes
+    imap_sieve = yes
+  }
+}
+service lmtp {
+  user = pilotmail
+  restart_request_count = 1
+  unix_listener /tmp/lmtp {
+    mode = 0600
+  }
+}
+passdb browser {
+  driver = lua
+  lua_file = $TOOLS/lua
+  username_filter = alice@example.test
+  use_worker = yes
+  result_failure = return
+  result_internalfail = return
+}
+passdb declarative {
+  username_filter = !alice@example.test
+  driver = passwd-file
+  passwd_file_path = /run/dovecot2/passwd
+}
+userdb a_prefetch {
+  driver = prefetch
+}
+userdb browser {
+  driver = lua
+  lua_file = $TOOLS/lua
+  use_worker = yes
+  result_internalfail = return
+}
+userdb declarative {
+  driver = passwd-file
+  passwd_file_path = /run/dovecot2/passwd
+  fields {
+    uid = 5000
+    gid = 5000
+    home = /tmp/vmail/%{user | domain}/%{user | username}
+  }
+}
+CONF
+echo 'require ["fileinto", "mailbox"]; if header :is "Subject" "filter" { fileinto :create "Filtered"; }' >/tmp/test.sieve
+trap 'tail -35 /tmp/log' ERR
+for name in alice bob; do
+  echo "$name@example.test:{PLAIN}synthetic-test-password::::::"
+done >/run/dovecot2/passwd
+sed -e "/^passdb browser {/,/^}/d" -e "/^userdb browser {/,/^}/d" -e "/username_filter/d" /tmp/dove.conf >/tmp/plain.conf
+dovecot -c /tmp/plain.conf
+python3 "$TESTS/dovecot.py"
