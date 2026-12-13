@@ -102,6 +102,8 @@ struct Counts {
     files: u64,
     messages: u64,
     fingerprint: [u8; 32],
+    #[serde(default)]
+    missing_sizes: u64,
 }
 
 fn walk(
@@ -157,6 +159,25 @@ fn walk(
         count.files += 1;
         count.bytes += meta.len();
         if message {
+            // Count quota needs the virtual size while the mailbox is locked.
+            // Renaming legacy files here could invalidate UID associations.
+            let unique = name
+                .as_encoded_bytes()
+                .split(|b| *b == b':')
+                .next()
+                .unwrap();
+            if !unique.split(|b| *b == b',').skip(1).any(|field| {
+                field.strip_prefix(b"W=").is_some_and(|size| {
+                    !size.is_empty()
+                        && size.iter().all(u8::is_ascii_digit)
+                        && std::str::from_utf8(size)
+                            .ok()
+                            .and_then(|n| n.parse::<u64>().ok())
+                            .is_some()
+                })
+            }) {
+                count.missing_sizes += 1;
+            }
             if let Some(key) = key {
                 seal(a, key, &File::open(&path)?, &dest)?;
             }
@@ -189,6 +210,46 @@ fn inspect(a: &Account, src: &Path) -> Result<Option<Counts>> {
     let mut counts = Counts::default();
     walk(a, src, src, None, &mut counts, &Counts::default())?;
     Ok(Some(counts))
+}
+
+fn check_capacity(a: &Account, target: &Path, counts: &Counts, report: bool) -> Result<()> {
+    let file = File::open(target)?;
+    let mut space = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: fstatvfs initializes space on success, while file is open.
+    ensure!(
+        unsafe { libc::fstatvfs(file.as_raw_fd(), space.as_mut_ptr()) } == 0,
+        "disk usage unavailable"
+    );
+    let space = unsafe { space.assume_init() };
+    let available = space.f_bavail.saturating_mul(space.f_frsize);
+    let required = counts
+        .bytes
+        .saturating_add(counts.files.saturating_mul(8192))
+        .saturating_add(64 << 20);
+    if report {
+        println!(
+            "{} messages={} bytes={} missing_virtual_sizes={} estimated_required={} available={}",
+            a.user, counts.messages, counts.bytes, counts.missing_sizes, required, available
+        );
+    }
+    ensure!(
+        a.opts.quota.is_none() || counts.missing_sizes == 0,
+        "legacy Maildir missing virtual sizes required for quota"
+    );
+    ensure!(available > required, "insufficient space");
+    Ok(())
+}
+
+pub fn preflight(a: &Account) -> Result<()> {
+    ensure!(a.load()?.is_none(), "already enrolled");
+    let _sessions = a.exclude_sessions()?;
+    let counts = inspect(a, &a.home.join("mail"))?.unwrap_or_default();
+    let target = if a.home.try_exists()? {
+        &a.home
+    } else {
+        &a.cfg.root
+    };
+    check_capacity(a, target, &counts, true)
 }
 
 // A crash after staging but before moving the original can leave both
@@ -269,18 +330,13 @@ pub fn migrate(a: &Account, password: &[u8]) -> Result<()> {
     fs::create_dir_all(&dest)?;
     let original = inspect(a, &src)?;
     let total = original.as_ref().map_or(0, |c| c.messages);
+    check_capacity(
+        a,
+        &stage,
+        original.as_ref().unwrap_or(&Counts::default()),
+        false,
+    )?;
     if let Some(expected) = &original {
-        let mut space = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-        let file = File::open(&stage)?;
-        ensure!(
-            unsafe { libc::fstatvfs(file.as_raw_fd(), space.as_mut_ptr()) } == 0,
-            "disk usage unavailable"
-        );
-        let space = unsafe { space.assume_init() };
-        ensure!(
-            space.f_bavail * space.f_frsize > expected.bytes + expected.files * 8192 + (64 << 20),
-            "insufficient space"
-        );
         let mut copied = Counts::default();
         walk(a, &src, &dest, Some(&key), &mut copied, expected)?;
         ensure!(&copied == expected, "mailbox changed");

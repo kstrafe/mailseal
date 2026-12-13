@@ -39,7 +39,14 @@ fn busy() -> ! {
 }
 pub fn manage(a: &Account, action: &str) -> Result<()> {
     let _lock = a.lock(action == "status")?.unwrap_or_else(|| busy());
+    if action == "preflight" {
+        return maildir::preflight(a);
+    }
     if action == "status" {
+        if a.home.join("sealed/commit").try_exists()? {
+            println!("{} interrupted cutover, inspect before resume", a.user);
+            return Ok(());
+        }
         let data = a.load()?;
         println!(
             "{} {} {} {}",

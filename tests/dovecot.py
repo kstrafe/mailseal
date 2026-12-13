@@ -220,8 +220,27 @@ with Path('/tmp/keys/alice@example.test.lock').open('a') as lock:
     except smtplib.SMTPRecipientsRefused as e:
         assert 400 <= e.recipients[user][0] < 500, e.recipients
     deliver(other)
+
+
+def preflight():
+    return subprocess.run([worker, 'preflight', user], capture_output=True, **identity)
+
+
+check = preflight()
+assert check.returncode == 0 and b'messages=2 ' in check.stdout, (check.stdout, check.stderr)
+legacy_file = home / 'mail/new/legacy-without-size'
+legacy_file.write_bytes(b'Subject: legacy\n\nlegacy body\n')
+os.chown(legacy_file, 5000, 5000)
+check = preflight()
+assert check.returncode != 0 and b'missing_virtual_sizes=1 ' in check.stdout
+assert 'UNAVAILABLE' in denied(password)
+assert legacy_file.exists() and not record.exists() and not (home / 'sealed').exists()
+legacy_file.unlink()
+print('PASS preflight detects missing quota metadata without renaming messages')
+
 # Force the migration's free-space check to fail on a real small filesystem.
 subprocess.run(['mount', '-o', 'remount,size=16m', 'tmpfs', '/tmp/vmail'], check=True)
+assert b'insufficient space' in preflight().stderr
 assert 'UNAVAILABLE' in denied(password)
 progress = record.with_suffix('.progress')
 for _ in range(100):
@@ -258,6 +277,7 @@ print('PASS migration, folders, UID, flags, contents, lock and failed login', fl
 record.unlink()
 assert watch(user=user, ticket=ticket) == {'stage': 'paused'}
 assert 'UNAVAILABLE' in denied(password)
+assert b'interrupted cutover' in subprocess.check_output([worker, 'status', user], **identity)
 # A changed original must never be overwritten by a stale publication.
 extra = home / 'mail.plain/new-after-interruption'
 extra.write_text('unexpected mail')
