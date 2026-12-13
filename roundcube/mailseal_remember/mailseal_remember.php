@@ -15,9 +15,17 @@ final class mailseal_remember extends rcube_plugin
 
     public function loginform_content($form)
     {
+        if ($this->lifetime() <= 0) {
+            return $form;
+        }
         $form['inputs']['mailseal_remember'] = ['content' =>
             '<label><input type="checkbox" name="_mailseal_remember" value="1"> Keep me signed in on this device</label>'];
         return $form;
+    }
+
+    private function lifetime(): int
+    {
+        return (int) rcmail::get_instance()->config->get('mailseal_remember_seconds', 0);
     }
 
     private function cookie(string $value, int $expires): void
@@ -37,7 +45,7 @@ final class mailseal_remember extends rcube_plugin
 
     public function startup($args)
     {
-        $this->returning = $_SERVER['REQUEST_METHOD'] === 'GET'
+        $this->returning = $this->lifetime() > 0 && $_SERVER['REQUEST_METHOD'] === 'GET'
             && ($args['task'] ?? '') === 'login' && empty($args['action'])
             && empty($_SESSION['user_id']) && isset($_COOKIE[self::COOKIE]);
         if ($this->returning) {
@@ -100,7 +108,7 @@ final class mailseal_remember extends rcube_plugin
         $remember = $this->returning || ($_SERVER['REQUEST_METHOD'] === 'POST'
             && ($_POST['_mailseal_remember'] ?? null) === '1');
         $this->returning = false;
-        $ttl = (int) $app->config->get('mailseal_remember_seconds', 2592000);
+        $ttl = $this->lifetime();
         $host = $app->config->get('imap_host');
         $remember = $remember && is_string($host) && $host !== '' && $ttl > 0;
         $expires = $remember ? time() + $ttl : 0;

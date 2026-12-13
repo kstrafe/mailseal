@@ -142,6 +142,9 @@ check(strlen($firstCookie) === 64 && $firstCookie !== $row['token'], 'Cookie mus
 // The complete server-side state, including the server key, is insufficient.
 check(!str_contains(serialize([$row, $_SESSION]), $firstBrowser[$key]), 'Secret stored server-side');
 $_SERVER['REQUEST_METHOD'] = 'GET';
+$app->config->set('mailseal_remember_seconds', 0);
+check($plugin->loginform_content([]) === [], 'Disabled tokens must hide the opt-in');
+check(empty($plugin->startup(['task' => 'login'])['action']), 'Disabled tokens cannot log in');
 foreach ([null, 'broken', str_repeat('f', 64)] as $wrong) {
     $_COOKIE = ['__Host-mailseal-remember' => $firstCookie, $key => $wrong];
     $app->config = new TestConfig();

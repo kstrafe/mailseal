@@ -4,6 +4,7 @@ $config['imap_host'] = 'mail.example.test:143';
 $config['imap_auth_type'] = 'PLAIN';
 $config['mailseal_socket'] = '/tmp/watch.sock';
 $config['plugins'] = ['mailseal_remember', 'mailseal'];
+$config['mailseal_remember_seconds'] = 3600;
 $config['log_dir'] = '/tmp/pgtest/';
 $config['temp_dir'] = '/tmp/pgtest/';
 $config['des_key'] = file_get_contents('/tmp/pgtest/des_key');
