@@ -27,6 +27,9 @@ let
     mkdir -p $out/lib/dovecot
     ln -s ${pilot.binaries}/modules $out/lib/dovecot/modules
   '';
+  checkEnrollment = pkgs.writeShellScript "mailseal-check-enrollment"
+    (builtins.readFile ./check-enrollment.sh);
+  checkArgs = if cfg.enable then [ cfg.root cfg.stateDir ] ++ users else [ "" "" ];
   worker = action: {
     serviceConfig = {
       User = cfg.user;
@@ -75,8 +78,13 @@ in {
     };
   };
 
-  config = mkIf cfg.enable (lib.mkMerge [
+  config = lib.mkMerge [
     {
+      system.preSwitchChecks.mailseal = ''
+        ${checkEnrollment} ${lib.escapeShellArgs checkArgs}
+      '';
+    }
+    (mkIf cfg.enable {
       assertions = [
         { assertion = dc.enable && lib.versions.majorMinor dc.package.version == "2.4";
           message = "Mailseal requires services.dovecot2 on Dovecot 2.4."; }
@@ -89,6 +97,7 @@ in {
         { assertion = dc.settings.mail_plugin_dir == "/run/current-system/sw/lib/dovecot/modules";
           message = "Mailseal needs the NixOS system plugin directory to load its storage guard."; }
       ];
+      environment.etc."mailseal/paths".text = "${cfg.root}\n${cfg.stateDir}\n";
       environment.systemPackages = [ guard pilot.worker pilot.exporter ];
       systemd.tmpfiles.rules = [
         "d ${cfg.stateDir} 0700 ${cfg.user} ${cfg.group} -"
@@ -127,8 +136,8 @@ in {
           result_internalfail = "return";
         };
       };
-    }
-    (mkIf web.enable {
+    })
+    (mkIf (cfg.enable && web.enable) {
       assertions = [
         { assertion = rc.enable && rc.database.host == "localhost" && !(lib.elem "persistent_login" rc.plugins);
           message = "Enable Roundcube with local PostgreSQL and remove persistent_login before enabling Mailseal."; }
@@ -160,5 +169,5 @@ in {
       systemd.services.phpfpm-roundcube.requires = [ "roundcube-setup.service" "mailseal-watch.socket" ];
       systemd.services.phpfpm-roundcube.after = [ "mailseal-watch.socket" ];
     })
-  ]);
+  ];
 }

@@ -115,6 +115,11 @@ pkgs.testers.runNixOSTest {
         raise
     mail.wait_until_succeeds("fail2ban-client get dovecot banip | grep -F 192.0.2.5", timeout=limit)
     mail.succeed("runuser -u roundcube -- " + probe + "progress")
+    guard = "bash ${./nixos/check-enrollment.sh} "
+    mail.succeed(guard + "/var/vmail /var/lib/mailseal alice@example.test")
+    mail.fail(guard + "/var/vmail /var/lib/mailseal bob@example.test")
+    mail.fail(guard + "/var/vmail /var/lib/other alice@example.test")
+    mail.fail(guard + '"" ""')
     mail.fail("runuser -u trapmail -- test -w /run/mailseal-watch.sock")
     mail.fail("runuser -u roundcube -- test -w /run/mailseal.sock")
     mail.fail("fail2ban-client get dovecot banip | grep -F 192.0.2.6")

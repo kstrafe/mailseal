@@ -150,3 +150,14 @@ files on encrypted storage and validate the mailbox after reopening it
 with the new plugin. Preserve the UID lists, index logs and message files.
 Review snapshots and old backups separately. Search indexes and webmail
 caches maintained by other software are outside the plugin's control.
+
+## Configuration changes after enrollment
+
+The NixOS pre-switch check looks for existing key records, sealed trees
+and retained originals. It also checks the previous locations recorded
+in `/etc/mailseal/paths`. It refuses switches that would drop an enrolled
+address or switch away from occupied storage. Leave the module imported
+when disabling it so this check can run. The check only examines mounted
+paths and cannot protect a boot into an older generation. Quiesce new
+enrollments and keep the mailbox and key filesystems mounted during a
+switch. Plan a separate offline migration for storage moves.
