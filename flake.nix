@@ -76,6 +76,7 @@
         inherit test;
         default = test;
         browser = mkTest true;
+        vm = import ./vm.nix { inherit pkgs pilot tools; };
       };
       apps.${system} = {
         browser = {
