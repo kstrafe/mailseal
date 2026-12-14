@@ -34,7 +34,7 @@ async function test() {
     const browser = await chromium.launch({
         args: ['--disable-dev-shm-usage', '--ignore-certificate-errors-spki-list=' + pin]});
     try {
-        const page = await browser.newPage({viewport: {width: 360, height: 800}});
+        const page = await browser.newPage({viewport: {width: 360, height: 800}, hasTouch: true});
         page.setDefaultTimeout(12000);
         await page.goto('https://mail.example.test:8443/');
         await page.fill('input[name=_user]', 'carol@family.test');
@@ -53,12 +53,15 @@ async function test() {
         await page.getByRole('link', {name: 'Return to sign in'}).click();
         await page.locator('input[name=_user]').waitFor();
         assert.equal(submissions, 1);
+        await page.setViewportSize({width: 360, height: 800});
+        const remember = page.locator('input[name=_mailseal_remember]');
+        assert.equal(await remember.isChecked(), false);
+        await page.getByText('Keep me signed in on this device', {exact: true}).tap();
+        assert.equal(await remember.isChecked(), true);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
         await page.fill('input[name=_user]', 'carol@family.test');
         await page.fill('input[name=_pass]', 'synthetic-test-password');
-        await page.evaluate(() => {
-            document.querySelector('input[name=_mailseal_remember]').checked = true;
-            document.querySelector('input[name=_pass]').form.submit();
-        });
+        await page.evaluate(() => document.querySelector('input[name=_pass]').form.submit());
         await page.waitForURL(/_task=mail/);
         const credentials = (await page.context().cookies()).filter(c => c.name.startsWith('__Host-'));
         assert.equal(credentials.length, 2);

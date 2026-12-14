@@ -18,8 +18,12 @@ final class mailseal_remember extends rcube_plugin
         if ($this->lifetime() <= 0) {
             return $form;
         }
-        $form['inputs']['mailseal_remember'] = ['content' =>
-            '<label><input type="checkbox" name="_mailseal_remember" value="1"> Keep me signed in on this device</label>'];
+        // Elastic hides label parents in the credentials table, including
+        // the entire checkbox switch. Render it just above the submit button.
+        $form['buttons'] = ['mailseal_remember' => [
+            'outterclass' => 'mailseal-remember',
+            'content' => '<label><input type="checkbox" name="_mailseal_remember" value="1"> Keep me signed in on this device</label>',
+        ]] + ($form['buttons'] ?? []);
         return $form;
     }
 
