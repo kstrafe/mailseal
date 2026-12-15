@@ -156,6 +156,7 @@ final class mailseal_password extends rcube_plugin
             $this->error = $this->submit();
         }
         $this->include_stylesheet('password.css');
+        $this->include_script('password.js');
         $this->register_handler('plugin.body', [$this, 'form']);
         $app->output->set_pagetitle('Change password');
         $app->output->send('plugin');
@@ -174,9 +175,14 @@ final class mailseal_password extends rcube_plugin
         }
         foreach (['current' => 'Current password', 'new' => 'New password', 'confirm' => 'Confirm new password'] as $id => $label) {
             $auto = $id === 'current' ? 'current-password' : 'new-password';
+            $field = $id === 'confirm' ? 'password confirmation' : strtolower($label);
             $body .= '<label for="ms-' . $id . '">' . $label . '</label>'
-                . '<input type="password" class="form-control" name="_' . $id . '" id="ms-' . $id
-                . '" autocomplete="' . $auto . '" required' . ($id === 'new' ? ' aria-describedby="ms-hint"' : '') . '>';
+                . '<div class="ms-field">'
+                . '<input type="password" autocapitalize="none" autocorrect="off" spellcheck="false"'
+                . ' class="form-control" name="_' . $id . '" id="ms-' . $id
+                . '" autocomplete="' . $auto . '" required' . ($id === 'new' ? ' aria-describedby="ms-hint"' : '') . '>'
+                . '<button type="button" class="ms-toggle" aria-controls="ms-' . $id
+                . '" data-field="' . $field . '" hidden>Show</button></div>';
             if ($id === 'new') {
                 $body .= '<small id="ms-hint">Use at least 16 characters.</small>';
             }

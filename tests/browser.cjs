@@ -86,14 +86,48 @@ async function test() {
             await returning.setViewportSize({width, height});
             assert.ok(await returning.locator('#ms-password').evaluate(f => f.scrollWidth <= f.clientWidth + 1));
             assert.equal(await returning.locator('#ms-password input[type=password]').count(), 3);
+            assert.equal(await returning.locator('#ms-password .ms-toggle:visible').count(), 3);
         }
+        const beforePreview = submissions;
+        for (const [id, label] of [['current', 'current password'], ['new', 'new password'], ['confirm', 'password confirmation']]) {
+            const field = returning.locator('#ms-' + id);
+            const value = 'Preview only - ' + id;
+            await field.fill(value);
+            const button = returning.getByRole('button', {name: 'Show ' + label, exact: true});
+            await button.click();
+            assert.equal(await field.getAttribute('type'), 'text');
+            assert.equal(await field.inputValue(), value);
+            assert.equal(await returning.locator('#ms-password input[type=password]').count(), 2);
+            await returning.getByRole('button', {name: 'Hide ' + label, exact: true}).press('Space');
+            assert.equal(await field.getAttribute('type'), 'password');
+            assert.equal(await field.inputValue(), value);
+        }
+        for (const event of ['Escape', 'pagehide', 'visibilitychange']) {
+            await returning.getByRole('button', {name: 'Show new password'}).press('Enter');
+            assert.equal(await returning.locator('#ms-new').getAttribute('type'), 'text');
+            if (event === 'Escape') {
+                await returning.keyboard.press('Escape');
+            } else if (event === 'pagehide') {
+                await returning.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+            } else {
+                await returning.evaluate(() => {
+                    Object.defineProperty(document, 'hidden', {value: true, configurable: true});
+                    document.dispatchEvent(new Event('visibilitychange'));
+                    delete document.hidden;
+                });
+            }
+            assert.equal(await returning.locator('#ms-password input[type=password]').count(), 3);
+        }
+        assert.equal(submissions, beforePreview);
+        console.error('PASS individual password preview, keyboard, automatic masking and no form submission');
         const current = 'synthetic-test-password';
         const next = 'new local password 2026!';
         const submit = async (old, password, repeat, error) => {
             await returning.fill('#ms-current', old);
             await returning.fill('#ms-new', password);
             await returning.fill('#ms-confirm', repeat);
-            await returning.locator('#ms-password button').click();
+            await returning.getByRole('button', {name: 'Show new password'}).click();
+            await returning.locator('#ms-password button[type=submit]').click();
             if (error) {
                 await returning.getByRole('alert').filter({hasText:error}).waitFor();
                 assert.equal(await returning.inputValue('#ms-current'), '');
