@@ -51,7 +51,55 @@ pub fn wrap(user: &str, key: &Key, password: &[u8]) -> Result<String> {
     Ok(encode_block(&blob))
 }
 
+// The temporary unlock secret lives alongside its authenticated wrapper.
+// Both disappear from the live record in the same atomic rename. Anyone
+// who can read a pending record (including a snapshot) can unlock its key.
+const PENDING: &str = "prelogin-v1:";
+
 impl Record {
+    pub fn pre_enroll(user: &str) -> Result<(Self, Key)> {
+        let mut temporary = Zeroizing::new([0u8; 32]);
+        rand_bytes(&mut *temporary)?;
+        let (mut record, key) = Self::generate(user, &*temporary)?;
+        let secret = Zeroizing::new(encode_block(&*temporary));
+        record.login = format!("{PENDING}{}:{}", secret.as_str(), record.login);
+        Ok((record, key))
+    }
+
+    pub fn pending(&self) -> bool {
+        self.login.starts_with(PENDING)
+    }
+
+    pub fn pending_key(&self, user: &str) -> Result<Key> {
+        let (secret, wrapper) = self
+            .login
+            .strip_prefix(PENDING)
+            .and_then(|s| s.split_once(':'))
+            .ok_or_else(|| anyhow::anyhow!("invalid pending record"))?;
+        let secret = Zeroizing::new(decode_block(secret)?);
+        ensure!(secret.len() == 32, "invalid temporary unlock secret");
+        let initial = Self {
+            public: self.public.clone(),
+            login: wrapper.into(),
+            recovery: None,
+        };
+        initial
+            .unlock(user, &secret, false)?
+            .ok_or_else(|| anyhow::anyhow!("invalid pending key"))
+    }
+
+    pub fn bind(&mut self, user: &str, password: &[u8]) -> Result<()> {
+        let key = self.pending_key(user)?;
+        let login = wrap(user, &key, password)?;
+        zeroize::Zeroize::zeroize(&mut self.login);
+        self.login = login;
+        ensure!(
+            self.unlock(user, password, false)?.is_some(),
+            "binding verification failed"
+        );
+        Ok(())
+    }
+
     pub fn generate(user: &str, password: &[u8]) -> Result<(Self, Key)> {
         let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
         let key = PKey::from_ec_key(EcKey::generate(&group)?)?;
@@ -68,6 +116,9 @@ impl Record {
     }
 
     pub fn unlock(&self, user: &str, password: &[u8], recovery: bool) -> Result<Option<Key>> {
+        if !recovery && self.pending() {
+            return Ok(None);
+        }
         let encoded = if recovery {
             self.recovery
                 .as_ref()
@@ -125,6 +176,24 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn binding_preserves_identity_and_recovery() -> Result<()> {
+        let user = "alice@test";
+        let (mut record, key) = Record::pre_enroll(user)?;
+        let recovery = record.recovery_secret(user, &key)?;
+        let original = record.public.clone();
+        assert!(record.pending_key("bob@test").is_err());
+        assert!(record.unlock(user, b"pw", false)?.is_none());
+        record.bind(user, b"pw")?;
+        assert!(!record.pending());
+        assert_eq!(record.public, original);
+        assert!(record.unlock(user, recovery.as_bytes(), true)?.is_some());
+        assert!(record.unlock(user, b"pw", false)?.is_some());
+        assert!(record.unlock(user, b"other", false)?.is_none());
+        assert!(record.bind(user, b"other").is_err());
+        Ok(())
+    }
+
     #[test]
     fn wrong_password_or_user_cannot_open_wrapper() -> Result<()> {
         let (record, _) = Record::generate("a@test", b"secret")?;

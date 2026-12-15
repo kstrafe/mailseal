@@ -303,3 +303,28 @@ parent. Treat it and the entire export as sensitive plaintext, including
 any recovery notice. Verify counts and representative messages against an
 independent inventory. The tool cannot detect a missing message or a stale
 backup. Older backups remain usable with credentials valid for those copies.
+
+### Encrypt before the first login
+
+For a managed, enrollment-enabled account with no existing key record,
+run `mail-pilot preflight ADDRESS`, then `mail-pilot pre-enroll ADDRESS`
+with the usual mail UID wrapper. Use the same quiet window and backups
+as for a normal migration. This command refuses to replace an existing
+enrollment. It migrates the Maildir, retains the original for verification
+and inserts an encrypted local recovery notice when configured. Check
+`mail-pilot status ADDRESS` for the temporary unlock warning.
+
+Until a successful password authentication, a random temporary secret
+is in the same private record as the authenticated key wrapper. Treat
+that record as an **unencrypted private key**. Disk copies and snapshots
+taken during this period can still decrypt messages, including future
+mail encrypted with the same public key. Protect backup access and follow
+the usual separate procedure for finalizing retained plaintext.
+
+User lookups return public delivery settings. Only a password verified
+against the configured hash via the root-only authentication socket can
+replace the temporary wrapper. The worker checks the new password wrapper
+then publishes a single record atomically, preserving the key pair and
+recovery wrapper. Each server needs a separate successful login. Retain
+a compatible worker on upgrades and restores until all pending records
+have been bound. No user password is saved.

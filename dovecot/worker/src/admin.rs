@@ -51,7 +51,9 @@ pub fn manage(a: &Account, action: &str) -> Result<()> {
         println!(
             "{} {} {} {}",
             a.user,
-            if data.is_some() {
+            if data.as_ref().is_some_and(Record::pending) {
+                "encrypted (temporary unlock until first verified login)"
+            } else if data.is_some() {
                 "encrypted"
             } else {
                 "pending"
@@ -69,6 +71,21 @@ pub fn manage(a: &Account, action: &str) -> Result<()> {
         );
         return Ok(());
     }
+    if action == "pre-enroll" {
+        ensure!(a.opts.enroll, "enrollment is disabled");
+        ensure!(a.load()?.is_none(), "already enrolled");
+        let _sessions = a.exclude_sessions()?;
+        let backup = File::open(&a.cfg.state)?;
+        backup.try_lock().unwrap_or_else(|_| busy());
+        a.revoke_ticket()?;
+        a.progress("preparing", 0, 0)?;
+        let (record, key) = Record::pre_enroll(a.user)?;
+        if let Err(e) = maildir::migrate(a, record, &key) {
+            let _ = a.progress("paused", 0, 0);
+            return Err(e);
+        }
+        return a.progress("complete", 0, 0);
+    }
     ensure!(
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
         "interactive terminal required"
@@ -84,11 +101,19 @@ pub fn manage(a: &Account, action: &str) -> Result<()> {
             a.home.join("sealed/mail").is_dir(),
             "missing sealed mailbox"
         );
-        ensure!(
-            data.unlock(a.user, prompt("Enrollment password")?.as_bytes(), false)?
-                .is_some(),
-            "incorrect password"
-        );
+        if data.pending() {
+            data.pending_key(a.user)?;
+            ensure!(
+                prompt("Type the pending mailbox address to resume")?.as_str() == a.user,
+                "unchanged"
+            );
+        } else {
+            ensure!(
+                data.unlock(a.user, prompt("Enrollment password")?.as_bytes(), false)?
+                    .is_some(),
+                "incorrect password"
+            );
+        }
         if a.record.try_exists()? {
             let current: Record = serde_json::from_slice(&fs::read(&a.record)?)?;
             ensure!(

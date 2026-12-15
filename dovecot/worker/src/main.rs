@@ -194,11 +194,35 @@ fn request(cfg: &Config, conn: &mut UnixStream) -> Result<()> {
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
             .collect::<Result<Vec<_>, _>>()?,
     );
-    let Some(_lock) = a.lock(a.record.try_exists()?)? else {
+    let Some(mut account_lock) = a.lock(a.record.try_exists()?)? else {
         return Ok(writeln!(conn, "busy ")?);
     };
-    let data = a.load()?;
+    let mut data = a.load()?;
     let lookup = protocol == "lookup";
+    if !lookup && data.as_ref().is_some_and(Record::pending) {
+        // Only the root-owned auth socket may assert a verified passdb
+        // password. Lookups, including LMTP and local replica writes, only
+        // get the public key. Never bind on a failed password check.
+        if !protocol.starts_with('1') || password.is_empty() {
+            return Ok(writeln!(conn, "bad ")?);
+        }
+        drop(account_lock);
+        let Some(exclusive) = a.lock(false)? else {
+            return Ok(writeln!(conn, "busy ")?);
+        };
+        account_lock = exclusive;
+        let mut current = a.load()?.context("missing enrollment")?;
+        // A concurrent login or recovery may already have completed.
+        if current.pending() {
+            let backup = File::open(&cfg.state)?;
+            backup.try_lock()?;
+            current.bind(a.user, &password)?;
+            a.revoke_ticket()?;
+            save(&a.record, &current)?;
+        }
+        data = Some(current);
+    }
+    let _lock = account_lock;
     let login = matches!(protocol, "1imap" | "0imap" | "1pop3" | "0pop3");
     let mut fields = Zeroizing::new(format!(
         "home={} uid={} gid={}",
