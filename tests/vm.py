@@ -48,6 +48,28 @@ if sys.argv[1] == 'progress':
     assert watch(ticket=ticket) == {'stage': 'complete', 'recovery_notice': True}
     sys.exit(0)
 
+new_password = 'fresh-vm-password-after-change'
+if sys.argv[1] == 'password':
+    session = Client('192.0.2.6')
+    session.login(user, password)
+    session.select()
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(15)
+        sock.connect('/run/mailseal-password.sock')
+        sock.sendall(json.dumps(dict(user=user, current=password, new=new_password)).encode() + b'\n')
+        assert sock.makefile().readline() == 'ok\n'
+    try:
+        session.noop()
+    except (imaplib.IMAP4.abort, ConnectionError):
+        pass
+    else:
+        raise AssertionError('Existing IMAP connection survived the password change')
+    sys.exit(0)
+
+if sys.argv[1] == 'after-change':
+    rejected('192.0.2.7', password, 'AUTHENTICATIONFAILED')
+    password = new_password
+
 if sys.argv[1] == 'enroll':
     with Client('192.0.2.6') as staged:
         staged.login('bob@example.test', password)

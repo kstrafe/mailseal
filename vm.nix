@@ -43,7 +43,7 @@ pkgs.testers.runNixOSTest {
     };
     systemd.services.nginx.after = [ "dovecot.service" ];
     services.mailseal = {
-      roundcube = { enable = true; rememberSeconds = 3600; };
+      roundcube = { enable = true; passwordChange = true; rememberSeconds = 3600; };
       enable = true;
       user = "virtualMail";
       group = "virtualMail";
@@ -102,7 +102,7 @@ pkgs.testers.runNixOSTest {
     mail.wait_for_unit("postfix.service")
     mail.wait_for_unit("fail2ban.service")
     mail.wait_for_open_port(993, timeout=limit)
-    mail.succeed("ip addr add 192.0.2.5/32 dev lo", "ip addr add 192.0.2.6/32 dev lo")
+    mail.succeed("ip addr add 192.0.2.5/32 dev lo", "ip addr add 192.0.2.6/32 dev lo", "ip addr add 192.0.2.7/32 dev lo")
     mail.wait_until_succeeds("fail2ban-client status dovecot", timeout=limit)
     mail.succeed("echo canary | sendmail alice@example.test")
     mail.wait_until_succeeds("grep -q canary /var/spool/mail/trapmail/new/*", timeout=limit)
@@ -129,6 +129,11 @@ pkgs.testers.runNixOSTest {
                  "systemctl start dovecot")
     mail.wait_for_open_port(993, timeout=limit)
     mail.succeed(probe + "restore")
+    mail.fail("runuser -u trapmail -- test -w /run/mailseal-password.sock")
+    mail.succeed(probe + "password")
+    mail.succeed("systemctl restart dovecot")
+    mail.wait_for_open_port(993, timeout=limit)
+    mail.succeed(probe + "after-change")
     mail.wait_until_succeeds("postqueue -p | grep -q 'Mail queue is empty'", timeout=limit)
     mail.succeed("sha256sum /var/spool/mail/trapmail/new/* | diff /tmp/checksum -")
   '';

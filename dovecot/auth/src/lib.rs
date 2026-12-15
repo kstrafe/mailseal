@@ -90,12 +90,19 @@ pub unsafe extern "C" fn mailseal_auth(
             if stored.is_empty() || stored.starts_with(['!', '*']) {
                 return Some(0);
             }
-            let hash = CString::new(stored).ok()?;
-            let verified = unsafe { verify(req, pass, hash.as_ptr()) };
-            if verified < 0 {
-                return None;
+            // Still honor account removal and explicit lock markers. Only the
+            // worker knows whether this mailbox needs its initial verifier.
+            let reply = query(user, &format!("?{protocol}"), password).ok()?;
+            if reply.as_str() == "bootstrap \n" {
+                let hash = CString::new(stored).ok()?;
+                match unsafe { verify(req, pass, hash.as_ptr()) } {
+                    0 => return Some(0),
+                    1 => query(user, &format!("1{protocol}"), password).ok()?,
+                    _ => return None,
+                }
+            } else {
+                reply
             }
-            query(user, &format!("{verified}{protocol}"), password).ok()?
         };
         let (status, fields) = reply.strip_suffix('\n')?.split_once(' ')?;
         match status {

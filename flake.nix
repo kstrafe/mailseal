@@ -55,6 +55,10 @@
       };
       tools = pkgs.linkFarm "mailserver-test-tools" {
         inherit (standalone) exporter;
+        passwordSupervisor = ./nixos/change-password.sh;
+        kick = pkgs.writeShellScript "test-doveadm" ''
+          exec "${pilot.dovecot}/bin/doveadm" -c /tmp/dove.conf "$@"
+        '';
         inherit (pilot) worker reference binaries dovecot settings;
         modules = pkgs.symlinkJoin {
           name = "test-plugins";

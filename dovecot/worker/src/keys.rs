@@ -100,6 +100,15 @@ impl Record {
         Ok(())
     }
 
+    pub fn rewrap(&mut self, user: &str, key: &Key, password: &[u8]) -> Result<()> {
+        self.login = wrap(user, key, password)?;
+        ensure!(
+            self.unlock(user, password, false)?.is_some(),
+            "password verification failed"
+        );
+        Ok(())
+    }
+
     pub fn generate(user: &str, password: &[u8]) -> Result<(Self, Key)> {
         let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
         let key = PKey::from_ec_key(EcKey::generate(&group)?)?;

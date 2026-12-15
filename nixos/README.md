@@ -109,8 +109,15 @@ services.roundcube = {
 services.mailseal.roundcube = {
   enable = true;
   rememberSeconds = 2592000;
+  passwordChange = true;
 };
 ```
+
+Password changes are opt-in. The password service runs the worker under
+the mail UID and calls `doveadm kick` for the exact account after a change.
+PHP can use only the progress and password sockets. See the
+[Roundcube guide](../roundcube/README.md#local-password-changes) for
+session handling, initial passwords and failure behaviour.
 
 The lifetime defaults to zero, which disables remembered login. Positive
 values enable a checkbox and renew the lifetime on automatic login.

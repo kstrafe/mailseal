@@ -74,6 +74,7 @@ in {
     };
     roundcube = {
       enable = lib.mkEnableOption "Roundcube progress and browser-bound sessions on an HTTPS webmail host";
+      passwordChange = lib.mkEnableOption "local password changes for sealed accounts in Roundcube";
       rememberSeconds = mkOption { type = types.ints.unsigned; default = 0; description = "Remembered login lifetime in seconds. Zero disables remembered logins."; };
     };
   };
@@ -136,6 +137,47 @@ in {
           result_internalfail = "return";
         };
       };
+    })
+    (mkIf (cfg.enable && web.enable && web.passwordChange) {
+      systemd.sockets.mailseal-password = {
+        wantedBy = [ "sockets.target" ];
+        socketConfig = {
+          ListenStream = "/run/mailseal-password.sock";
+          SocketMode = "0660";
+          SocketGroup = rc.database.username;
+          Accept = true;
+          MaxConnections = 4;
+        };
+      };
+      systemd.services."mailseal-password@" = {
+        path = [ pkgs.util-linux ];
+        serviceConfig = {
+          ExecStart = "${pkgs.bash}/bin/bash ${./change-password.sh} ${cfg.user} ${cfg.group} ${dc.package}/bin/doveadm ${pilot.worker}/bin/mail-pilot";
+          StandardInput = "socket";
+          StandardOutput = "journal";
+          UMask = "0077";
+          LimitCORE = 0;
+          RuntimeMaxSec = "25s";
+          MemorySwapMax = 0;
+          NoNewPrivileges = true;
+          PrivateDevices = true;
+          PrivateTmp = true;
+          ProtectHome = true;
+          ProtectSystem = "strict";
+          ReadWritePaths = [ cfg.stateDir "/run/mailseal" ];
+          RestrictAddressFamilies = [ "AF_UNIX" ];
+          RestrictSUIDSGID = true;
+          LockPersonality = true;
+        };
+      };
+      systemd.services.phpfpm-roundcube = {
+        requires = [ "mailseal-password.socket" ];
+        after = [ "mailseal-password.socket" ];
+      };
+      services.roundcube.plugins = lib.mkAfter [ "mailseal_password" ];
+      services.roundcube.extraConfig = ''
+        $config['mailseal_password_host'] = ${builtins.toJSON rc.hostName};
+      '';
     })
     (mkIf (cfg.enable && web.enable) {
       assertions = [

@@ -29,7 +29,7 @@ final class RoundcubeBrowserKey
 
         $config['des_key'] = self::derive($secret);
         $config['cipher_method'] = 'aes-256-gcm';
-        $config['dont_override'] = array_merge($config['dont_override'] ?? [], ['des_key', 'cipher_method', 'imap_host', 'mailseal_socket', 'mailseal_remember_seconds']);
+        $config['dont_override'] = array_merge($config['dont_override'] ?? [], ['des_key', 'cipher_method', 'imap_host', 'mailseal_socket', 'mailseal_password_host', 'mailseal_password_socket', 'mailseal_remember_seconds']);
     }
 
     // Called after successful authentication and before mailseal_remember

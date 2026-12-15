@@ -9,3 +9,10 @@ CREATE TABLE IF NOT EXISTS persistent_login_tokens (
 );
 CREATE INDEX IF NOT EXISTS persistent_login_tokens_expires_idx
   ON persistent_login_tokens(expires);
+
+-- Order logins and password changes without depending on wall clock precision.
+CREATE SEQUENCE IF NOT EXISTS mailseal_session_seq;
+CREATE TABLE IF NOT EXISTS mailseal_password_changes (
+  username text PRIMARY KEY,
+  revoked_through bigint NOT NULL
+);

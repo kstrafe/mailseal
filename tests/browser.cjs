@@ -30,7 +30,7 @@ async function test() {
         req.pipe(upstream);
     });
     await new Promise(resolve => proxy.listen(8443, '127.0.0.1', resolve));
-    setTimeout(() => {console.error("Browser test timed out"); process.exit(1);}, 41000).unref();
+    setTimeout(() => {console.error("Browser test timed out"); process.exit(1);}, 75000).unref();
     const browser = await chromium.launch({
         args: ['--disable-dev-shm-usage', '--ignore-certificate-errors-spki-list=' + pin]});
     try {
@@ -76,6 +76,60 @@ async function test() {
         }
         console.error('PASS opted-in HTTPS login and automatic login with both cookies rotated');
         console.error('PASS concurrent Chromium HTTPS login, mobile layout and automatic progress without resubmission');
+        const origin = 'https://mail.example.test:8443/';
+        const oldCookies = (await fresh.cookies()).filter(c => c.name.startsWith('__Host-'));
+        await returning.goto(origin + '?_task=settings');
+        await returning.locator('#settings-menu a[href*="mailseal-password"]').click();
+        await returning.locator('#ms-current').waitFor();
+        assert.ok((await returning.locator('.ms-scope').textContent()).includes('mail.example.test'));
+        for (const [width, height] of [[1440, 900], [390, 844], [320, 568]]) {
+            await returning.setViewportSize({width, height});
+            assert.ok(await returning.locator('#ms-password').evaluate(f => f.scrollWidth <= f.clientWidth + 1));
+            assert.equal(await returning.locator('#ms-password input[type=password]').count(), 3);
+        }
+        const current = 'synthetic-test-password';
+        const next = 'new local password 2026!';
+        const submit = async (old, password, repeat, error) => {
+            await returning.fill('#ms-current', old);
+            await returning.fill('#ms-new', password);
+            await returning.fill('#ms-confirm', repeat);
+            await returning.locator('#ms-password button').click();
+            if (error) {
+                await returning.getByRole('alert').filter({hasText:error}).waitFor();
+                assert.equal(await returning.inputValue('#ms-current'), '');
+            }
+        };
+        const bad = await returning.evaluate(async ({current, next}) => {
+            const response = await fetch(location.href, {method:'POST', body:new URLSearchParams({
+                _token:'bad', _current:current, _new:next, _confirm:next,
+            })});
+            return [response.status, /Invalid request|Request (?:security )?check failed/i.test(await response.text())];
+        }, {current,next});
+        assert.ok([400,403].includes(bad[0]) || bad[1]);
+        await submit('incorrect', next, next, 'current password is incorrect');
+        await submit(current, 'tiny', 'tiny', 'at least 16');
+        await submit(current, next, 'different', 'do not match');
+        await submit(current, current, current, 'different password');
+        await returning.locator('#ms-password').evaluate(f => {
+            const fake = document.createElement('input');
+            fake.name = '_user'; fake.type = 'hidden'; fake.value = 'alice@example.test'; f.append(fake);
+        });
+        await submit(current, next, next);
+        await returning.getByText('Password changed. Sign in again with your new password.').waitFor();
+        assert.equal((await fresh.cookies()).filter(c => c.name.startsWith('__Host-')).length, 0);
+        await page.goto(origin + '?_task=settings');
+        await page.locator('input[name=_user]').waitFor();
+        const replay = await browser.newContext();
+        await replay.addCookies(oldCookies);
+        const expired = await replay.newPage();
+        await expired.goto(origin);
+        await expired.locator('input[name=_user]').waitFor();
+        await returning.getByRole('link', {name:'Sign in'}).click();
+        await returning.fill('input[name=_user]', 'carol@family.test');
+        await returning.fill('input[name=_pass]', next);
+        await returning.evaluate(() => document.querySelector('input[name=_pass]').form.submit());
+        await returning.waitForURL(/_task=mail/);
+        console.error('PASS password validation, CSRF, user binding, local change, session and cookie revocation, new login');
     } finally {
         await browser.close();
         proxy.close();

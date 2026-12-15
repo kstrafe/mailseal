@@ -2,6 +2,7 @@ mod admin;
 mod keys;
 mod maildir;
 mod offline;
+mod password;
 mod watch;
 use anyhow::{Context, Result, bail, ensure};
 use keys::{Record, Secret};
@@ -198,6 +199,11 @@ fn request(cfg: &Config, conn: &mut UnixStream) -> Result<()> {
         return Ok(writeln!(conn, "busy ")?);
     };
     let mut data = a.load()?;
+    // Never accept the bootstrap verifier for a bound record. Re-read
+    // under the account lock on the second request in case of a race.
+    if protocol.starts_with('?') && data.as_ref().is_none_or(Record::pending) {
+        return Ok(writeln!(conn, "bootstrap ")?);
+    }
     let lookup = protocol == "lookup";
     if !lookup && data.as_ref().is_some_and(Record::pending) {
         // Only the root-owned auth socket may assert a verified passdb
@@ -223,7 +229,10 @@ fn request(cfg: &Config, conn: &mut UnixStream) -> Result<()> {
         data = Some(current);
     }
     let _lock = account_lock;
-    let login = matches!(protocol, "1imap" | "0imap" | "1pop3" | "0pop3");
+    let login = matches!(
+        protocol,
+        "?imap" | "?pop3" | "1imap" | "0imap" | "1pop3" | "0pop3"
+    );
     let mut fields = Zeroizing::new(format!(
         "home={} uid={} gid={}",
         a.home.display(),
@@ -309,12 +318,20 @@ fn main() -> Result<()> {
     }
     let cfg = serde_json::from_slice(&fs::read(&args[1])?)?;
     match args[2].as_str() {
-        "serve" | "watch" => {
+        "serve" | "watch" | "password" => {
             // The socket unit passes a connected stream on standard input.
             let mut conn = unsafe { UnixStream::from_raw_fd(0) };
             conn.set_read_timeout(Some(Duration::from_secs(5)))?;
             conn.set_write_timeout(Some(Duration::from_secs(5)))?;
-            if args[2] == "watch" {
+            if args[2] == "password" {
+                // The supervisor only receives a canonical account on stdout.
+                // It disconnects existing mail sessions before acknowledging.
+                if let Ok(user) = password::change(&cfg, &mut conn) {
+                    println!("{user}");
+                } else {
+                    writeln!(conn, "unavailable")?;
+                }
+            } else if args[2] == "watch" {
                 if watch::serve(&cfg, &mut conn).is_err() {
                     let _ = writeln!(conn, "{{}}");
                 }

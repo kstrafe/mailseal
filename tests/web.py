@@ -67,24 +67,35 @@ def check_progress():
             page = response.read()
     assert b'Encrypting your mailbox' in page and b'1 of 1 messages verified' in page
     assert b'http-equiv="refresh"' in page
+    def completed(page):
+        for _ in range(60):
+            assert b'synthetic-test-password' not in page and b'ticket' not in page
+            if b'Your mailbox is ready' in page:
+                break
+            assert b'http-equiv="refresh"' in page
+            time.sleep(.25)
+            with client.open(url, timeout=5) as response:
+                page = response.read()
+        assert b'Return to sign in' in page and b'save your recovery key' in page
+
     if os.environ.get('PLAYWRIGHT'):
         # A second valid login must join the same migration.
         with subprocess.Popen([os.environ['NODE'], os.environ['TESTS'] + '/browser.cjs'],
                               user=5002, group=5002, extra_groups=[], stdout=subprocess.PIPE) as proc:
             assert proc.stdout.readline() == b'ready\n'
             gate.unlink()
-            assert proc.wait(timeout=36) == 0
+            completed(page)
+            assert proc.wait(timeout=70) == 0
+            # Changing the password must revoke the old progress capability.
+            try:
+                client.open(url, timeout=5)
+            except urllib.error.HTTPError as error:
+                assert error.code == 403
+            else:
+                raise AssertionError('Old migration ticket survived a password change')
     else:
         gate.unlink()
-    for _ in range(60):
-        assert b'synthetic-test-password' not in page and b'ticket' not in page
-        if b'Your mailbox is ready' in page:
-            break
-        assert b'http-equiv="refresh"' in page
-        time.sleep(.25)
-        with client.open(url, timeout=5) as response:
-            page = response.read()
-    assert b'Return to sign in' in page and b'save your recovery key' in page
+        completed(page)
     print('PASS Roundcube web login, progress redirect, session isolation and completion', flush=True)
 
 

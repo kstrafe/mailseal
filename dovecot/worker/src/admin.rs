@@ -142,11 +142,7 @@ pub fn manage(a: &Account, action: &str) -> Result<()> {
                 new.chars().count() >= 16 && new == prompt("Repeat new password")?,
                 "use matching passwords of at least 16 characters"
             );
-            data.login = keys::wrap(a.user, &key, new.as_bytes())?;
-            ensure!(
-                data.unlock(a.user, new.as_bytes(), false)?.is_some(),
-                "password verification failed"
-            );
+            data.rewrap(a.user, &key, new.as_bytes())?;
             if recover {
                 data.recovery = None;
             }

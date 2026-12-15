@@ -16,7 +16,8 @@ through NixOS commit `7bd8548`.
   Python worker and Lua adapter remain as compatibility references.
 - `roundcube/mailseal/` provides the migration progress plugin. The separate
   `roundcube/mailseal_remember/` plugin uses a browser key configured
-  before session startup. Both plugins run on unmodified Roundcube.
+  before session startup. The optional `mailseal_password` plugin adds
+  local password changes to Settings without patching Roundcube.
 - `nixos/module.nix` exports an opt-in NixOS module. See the
   [staging guide](nixos/README.md) and the [offline exporter](#offline-recovery).
 

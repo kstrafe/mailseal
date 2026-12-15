@@ -47,6 +47,28 @@ monitor.bind('/tmp/watch.sock')
 os.chown('/tmp/watch.sock', 0, 5001)
 os.chmod('/tmp/watch.sock', 0o660)
 monitor.listen()
+changer = socket.socket(socket.AF_UNIX)
+changer.bind('/tmp/change.sock')
+os.chown('/tmp/change.sock', 0, 5001)
+os.chmod('/tmp/change.sock', 0o660)
+changer.listen()
+
+
+def change_server():
+    while True:
+        conn, _ = changer.accept()
+        with conn:
+            tools = Path(os.environ['TOOLS'])
+            subprocess.run(['bash', tools / 'passwordSupervisor', '5000', '5000',
+                            tools / 'kick', binary, settings], stdin=conn, check=True)
+
+
+def change(account, current, new, **extra):
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(10)
+        sock.connect('/tmp/change.sock')
+        sock.sendall(json.dumps(dict(user=account, current=current, new=new, **extra)).encode() + b'\n')
+        return sock.makefile().readline().strip()
 
 
 def watch(**args):
@@ -165,6 +187,7 @@ def recovery_notice(client):
     return keys[0]
 
 
+threading.Thread(target=change_server, daemon=True).start()
 threading.Thread(target=serve, daemon=True).start()
 threading.Thread(target=serve, args=(monitor, "watch"), daemon=True).start()
 if os.environ.get('MAILSEAL_MODE') in ('stress', 'scale'):
@@ -245,6 +268,19 @@ for _ in range(100):
         break
     time.sleep(.1)
 assert carol.exists(), 'First Roundcube IMAP login did not enroll Carol'
+if os.environ.get('PLAYWRIGHT'):
+    changed = 'new local password 2026!'
+    try:
+        login('carol@family.test', password)
+    except imaplib.IMAP4.error:
+        pass
+    else:
+        raise AssertionError('Initial hash still authenticates after web password change')
+    with login('carol@family.test', changed) as client:
+        assert client.select(readonly=True)[1] == [b'2']
+    assert change('carol@family.test', changed, password) == 'ok'
+    for path in [Path('/tmp/log'), *Path('/tmp/pgtest').glob('*.log'), carol]:
+        assert changed.encode() not in path.read_bytes()
 webmail()
 from web import check_without_notice
 deliver('quiet@example.test')
@@ -424,6 +460,8 @@ denied(password)
 smtp(new)
 with login(user, new) as client:
     assert b'secret text' in snapshot(client)[1][1][0][1]
+from password import exercise as exercise_password
+exercise_password(binary, fixture, identity, user, new, record, change, login, denied, smtp)
 reset = 'third-test-password'
 manage('recover', secret, reset, reset)
 assert 'recovery' not in json.loads(record.read_text())
