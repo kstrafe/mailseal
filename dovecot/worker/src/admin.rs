@@ -139,8 +139,12 @@ pub fn manage(a: &Account, action: &str) -> Result<()> {
         "passwd" | "recover" => {
             let new = prompt("New password")?;
             ensure!(
-                new.chars().count() >= 16 && new == prompt("Repeat new password")?,
-                "use matching passwords of at least 16 characters"
+                password::strong(a.user, &new) && (recover || new != pass),
+                "choose a different, unpredictable password (16+ characters, up to 256 bytes, no controls)"
+            );
+            ensure!(
+                new == prompt("Repeat new password")?,
+                "passwords do not match"
             );
             data.rewrap(a.user, &key, new.as_bytes())?;
             if recover {

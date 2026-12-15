@@ -12,7 +12,8 @@ let
     MAILSEAL_SOCKET = socket;
     cargoDeps = rust.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
   } ''
-    mkdir -p source/dovecot
+    mkdir -p source/dovecot source/roundcube/mailseal_password
+    cp ${../roundcube/mailseal_password/blocked.txt} source/roundcube/mailseal_password/blocked.txt
     cp ${../Cargo.toml} source/Cargo.toml
     cp ${../Cargo.lock} source/Cargo.lock
     cp -r ${./worker} source/dovecot/worker

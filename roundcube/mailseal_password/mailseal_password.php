@@ -85,6 +85,28 @@ final class mailseal_password extends rcube_plugin
         $app->plugins->exec_hook('logout_after', $userdata);
     }
 
+    // Check with the same local policy as the write path before session
+    // revocation. An older or unavailable worker must fail closed.
+    private function checkPassword(string $path, string $new): string
+    {
+        $line = json_encode(['user' => $this->user(), 'current' => '', 'new' => $new, 'check_only' => true],
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $error = 'Password checks are temporarily unavailable. Please try again later.';
+        if (!$line || !($socket = @stream_socket_client('unix://' . $path, $errno, $errstr, 2))) {
+            return $error;
+        }
+        try {
+            stream_set_timeout($socket, 5);
+            $result = @fwrite($socket, $line . "\n") === strlen($line) + 1 ? @fgets($socket, 64) : false;
+            if ($result === "weak\n") {
+                return 'This password is too predictable. Try unrelated words or generate a passphrase.';
+            }
+            return $result === "acceptable\n" ? '' : $error;
+        } finally {
+            fclose($socket);
+        }
+    }
+
     private function submit(): string
     {
         $app = rcmail::get_instance();
@@ -113,6 +135,10 @@ final class mailseal_password extends rcube_plugin
         $line = json_encode(['user' => $this->user(), 'current' => $current, 'new' => $new],
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $path = $app->config->get('mailseal_password_socket', '/run/mailseal-password.sock');
+        $error = $this->checkPassword($path, $new);
+        if ($error !== '') {
+            return $error;
+        }
         if (!$line || strlen($line) >= 8192 || !($socket = @stream_socket_client('unix://' . $path, $errno, $errstr, 2))) {
             return 'Password changes are temporarily unavailable. Please try again later.';
         }
@@ -156,6 +182,8 @@ final class mailseal_password extends rcube_plugin
             $this->error = $this->submit();
         }
         $this->include_stylesheet('password.css');
+        $this->include_script('vendor/zxcvbn.js');
+        $this->include_script('vendor/words.js');
         $this->include_script('password.js');
         $this->register_handler('plugin.body', [$this, 'form']);
         $app->output->set_pagetitle('Change password');
@@ -184,7 +212,18 @@ final class mailseal_password extends rcube_plugin
                 . '<button type="button" class="ms-toggle" aria-controls="ms-' . $id
                 . '" data-field="' . $field . '" hidden>Show</button></div>';
             if ($id === 'new') {
-                $body .= '<small id="ms-hint">Use at least 16 characters.</small>';
+                $blocked = file(__DIR__ . '/blocked.txt', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+                $body .= '<small id="ms-hint">Use at least 16 characters. Spaces are welcome.</small>'
+                    . '<div id="ms-strength" data-blocked="' . htmlspecialchars(implode(' ', $blocked)) . '" role="status"></div>'
+                    . '<div id="ms-generator" hidden>'
+                    . '<button type="button" id="ms-generate" aria-controls="ms-suggestion">Generate a passphrase</button>'
+                    . '<div id="ms-suggestion" hidden>'
+                    . '<div id="ms-phrase" dir="ltr" translate="no"></div>'
+                    . '<small>Save this phrase in your password manager before continuing.</small>'
+                    . '<div class="ms-actions"><button type="button" id="ms-use">Use this phrase</button>'
+                    . '<button type="button" id="ms-another">Try another</button>'
+                    . '<button type="button" id="ms-dismiss">Dismiss</button></div></div>'
+                    . '<span class="sr-only" id="ms-feedback" role="status"></span></div>';
             }
         }
         $body .= '<p class="ms-note">You’ll be signed out on all devices using this server. Update your mail apps when you sign back in.</p>'

@@ -89,6 +89,57 @@ async function test() {
             assert.equal(await returning.locator('#ms-password .ms-toggle:visible').count(), 3);
         }
         const beforePreview = submissions;
+        const generate = returning.getByRole('button', {name: 'Generate a passphrase'});
+        const suggestion = returning.locator('#ms-phrase');
+        const use = returning.getByRole('button', {name: 'Use this phrase'});
+        const password = returning.locator('#ms-new');
+        const confirm = returning.locator('#ms-confirm');
+        const currentField = returning.locator('#ms-current');
+        const meter = returning.locator('#ms-strength');
+        await currentField.fill('existing password');
+        await password.fill('correct horse battery staple');
+        await meter.filter({hasText:'Predictable'}).waitFor();
+        await confirm.fill('untouched');
+        assert.equal(await returning.evaluate(() => new Set(mailsealWords).size), 7776);
+        // Force an out-of-range sample, then six known word indices.
+        const knownSamples = () => returning.evaluate(() => {
+            const samples = [65535, 0, 1, 2, 3, 4, 5];
+            crypto.getRandomValues = array => {
+                array[0] = samples.shift();
+                if (!samples.length) delete crypto.getRandomValues;
+                return array;
+            };
+        });
+        await knownSamples();
+        await generate.press('Enter');
+        assert.equal(await suggestion.textContent(), 'abacus abdomen abdominal abide abiding ability');
+        await returning.getByRole('button', {name:'Try another'}).click();
+        const example = await suggestion.textContent();
+        assert.match(example, /^[a-z-]+( [a-z-]+){5}$/);
+        assert.ok(!example.startsWith('abacus abdomen abdominal abide'));
+        assert.equal(await password.inputValue(), 'correct horse battery staple');
+        assert.equal(await confirm.inputValue(), 'untouched');
+        assert.ok(await returning.locator('#ms-password').evaluate(f => f.scrollWidth <= f.clientWidth + 1));
+        assert.ok(await returning.evaluate(() => !new FormData(document.querySelector('#ms-password'))
+            .getAll('_new').includes(document.querySelector('#ms-phrase').textContent)));
+        await use.click();
+        assert.equal(await password.inputValue(), example);
+        assert.equal(await confirm.inputValue(), example);
+        assert.equal(await currentField.inputValue(), 'existing password');
+        assert.equal(await returning.locator('#ms-password input[type=password]').count(), 3);
+        assert.equal(await suggestion.textContent(), '');
+        assert.match(await meter.textContent(), /strong/i);
+        for (const close of ['Escape', 'Dismiss', 'pagehide']) {
+            await generate.click();
+            if (close === 'Escape') await returning.keyboard.press('Escape');
+            if (close === 'Dismiss') await returning.getByRole('button', {name:close}).click();
+            if (close === 'pagehide') await returning.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+            assert.equal(await suggestion.textContent(), '');
+            assert.equal(await password.inputValue(), example);
+            assert.equal(await confirm.inputValue(), example);
+        }
+        assert.equal(submissions, beforePreview);
+        console.error('PASS secure passphrase selection, rejection sampling, preview, dismissal and local meter');
         for (const [id, label] of [['current', 'current password'], ['new', 'new password'], ['confirm', 'password confirmation']]) {
             const field = returning.locator('#ms-' + id);
             const value = 'Preview only - ' + id;
@@ -121,7 +172,7 @@ async function test() {
         assert.equal(submissions, beforePreview);
         console.error('PASS individual password preview, keyboard, automatic masking and no form submission');
         const current = 'synthetic-test-password';
-        const next = 'new local password 2026!';
+        const next = 'abacus abdomen abdominal abide abiding ability';
         const submit = async (old, password, repeat, error) => {
             await returning.fill('#ms-current', old);
             await returning.fill('#ms-new', password);
@@ -144,11 +195,23 @@ async function test() {
         await submit(current, 'tiny', 'tiny', 'at least 16');
         await submit(current, next, 'different', 'do not match');
         await submit(current, current, current, 'different password');
+        await submit(current, 'aaaaaaaaaaaaaaaa', 'aaaaaaaaaaaaaaaa', 'too predictable');
+        assert.deepEqual((await fresh.cookies()).filter(c => c.name.startsWith('__Host-')).map(c => c.value).sort(),
+            oldCookies.map(c => c.value).sort());
+        await page.goto(origin + '?_task=settings');
+        await page.locator('#settings-menu').waitFor({state:'attached'});
+        console.error('PASS rejected weak passwords leave other sessions and remember cookies intact');
         await returning.locator('#ms-password').evaluate(f => {
             const fake = document.createElement('input');
             fake.name = '_user'; fake.type = 'hidden'; fake.value = 'alice@example.test'; f.append(fake);
         });
-        await submit(current, next, next);
+        await currentField.fill(current);
+        await knownSamples();
+        await generate.click();
+        await use.click();
+        assert.equal(await password.inputValue(), next);
+        await returning.getByRole('button', {name: 'Show new password'}).click();
+        await returning.locator('#ms-password button[type=submit]').click();
         await returning.getByText('Password changed. Sign in again with your new password.').waitFor();
         assert.equal((await fresh.cookies()).filter(c => c.name.startsWith('__Host-')).length, 0);
         await page.goto(origin + '?_task=settings');

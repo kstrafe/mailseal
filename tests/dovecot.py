@@ -269,7 +269,7 @@ for _ in range(100):
     time.sleep(.1)
 assert carol.exists(), 'First Roundcube IMAP login did not enroll Carol'
 if os.environ.get('PLAYWRIGHT'):
-    changed = 'new local password 2026!'
+    changed = 'abacus abdomen abdominal abide abiding ability'
     try:
         login('carol@family.test', password)
     except imaplib.IMAP4.error:
@@ -454,6 +454,7 @@ new = 'different-test-password'
 # Simulate a still-fresh progress session when changing credentials.
 os.utime(Path('/run/mailseal') / user)
 assert watch(user=user, ticket=ticket) == {'stage': 'complete', 'recovery_notice': True}
+manage('passwd', password, 'abcdefghijklmnop', expected=1)
 manage('passwd', password, new, new)
 assert watch(user=user, ticket=ticket) == {}
 denied(password)
@@ -463,6 +464,7 @@ with login(user, new) as client:
 from password import exercise as exercise_password
 exercise_password(binary, fixture, identity, user, new, record, change, login, denied, smtp)
 reset = 'third-test-password'
+manage('recover', secret, 'correct horse battery staple', expected=1)
 manage('recover', secret, reset, reset)
 assert 'recovery' not in json.loads(record.read_text())
 print('PASS recovered mailbox with the emailed key and consumed the recovery wrapper')

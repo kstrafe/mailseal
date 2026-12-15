@@ -326,10 +326,10 @@ fn main() -> Result<()> {
             if args[2] == "password" {
                 // The supervisor only receives a canonical account on stdout.
                 // It disconnects existing mail sessions before acknowledging.
-                if let Ok(user) = password::change(&cfg, &mut conn) {
-                    println!("{user}");
-                } else {
-                    writeln!(conn, "unavailable")?;
+                match password::change(&cfg, &mut conn) {
+                    Ok(Some(user)) => println!("{user}"),
+                    Ok(None) => (),
+                    Err(_) => writeln!(conn, "unavailable")?,
                 }
             } else if args[2] == "watch" {
                 if watch::serve(&cfg, &mut conn).is_err() {

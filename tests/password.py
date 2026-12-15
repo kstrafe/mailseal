@@ -43,7 +43,10 @@ def exercise(binary, fixture, identity, user, password, record, change, login, d
     bound = remote.read_bytes()
     assert json.loads(bound)['public'] != json.loads(original)['public']
 
-    for invalid in ['short', password, 'x' * 257, new + '\n', new + '\0']:
+    assert change(user, '', new, check_only=True) == 'acceptable'
+    assert change(user, '', 'aaaaaaaaaaaaaaaa', check_only=True) == 'weak'
+    assert change(user, password, new, check_only=True) == 'unavailable'
+    for invalid in ['abcdefghijklmnop', 'passwordpassword', 'correct horse battery staple', 'short', password, 'x' * 257, new + '\n', new + '\0']:
         assert change(user, password, invalid) == 'unavailable'
     assert change(user, 'wrong-password', new) == 'unavailable'
     assert change(user, password, new, verified=True) == 'unavailable'
